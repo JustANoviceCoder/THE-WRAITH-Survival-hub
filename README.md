@@ -1,0 +1,53 @@
+# Puzish Hub — THE WRAITH: SURVIVAL
+
+Keyless script hub for **[THE WRAITH: SURVIVAL](https://www.roblox.com/games/118511908531842)** (`PlaceId: 118511908531842`).
+
+- **Keyless** & clean defaults (nothing enabled on launch)
+- **Menu toggle:** `Insert` (rebindable & auto-saved)
+- **UI:** Obsidian + SaveManager / ThemeManager
+
+## Loadstring
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-WRAITH-Survival-hub/main/Wraith_Hub.luau"))()
+```
+
+## Features
+
+### Survival
+- **Godmode** (damage block, entity look check bypass, auto-parry/block)
+- **Inf Stamina** & **Inf NV Batteries**
+- **NV Upgrade (1000m)** & **Lantern / Darkeye+**
+- **No Cooldowns**, **Anti-Debuffs**, **Rad Barrier**
+- **Instant Prompts / Vest / Heal / Vitamins**, **Auto Adrenaline**
+- **Hazard Alerts**, **SR / PSR / GSR HUD**
+- **ESP:** Wraith ESP, TP Warning ESP, Player ESP, Orb ESP
+- **Teleports:** Fruit Plate, Weather Machine, Shop, Mythic, Hide, Cave, Spawn, Buildings
+
+### Combat
+- **Gun Mods** (no recoil/spread, auto fire, faster velocity/cooldown)
+- **Silent Aim** (head aim + wallbang)
+- **Inf Hold / Instant Reload**
+- **Auto Assist** (M1 Garand / MP4 / Mark XIX / B50 — auto-un-sprints when running, skips GSR/SSR, stops on `Has Assisted!`)
+- **Melee KillAura**, **Fast Melee**, **Auto-Evade Wraith**, **Wraith Hitbox 14x**
+
+### Scraps & Move
+- **Scrap ESP**, **Gift ESP** (Common / Uncommon / Rare / Exotic), **Free Keen Eye**
+- **Auto Scraps** (rad-zone safe), **Auto Loot Gifts**, **Collect All Scraps**
+- **Fly**, **Noclip**, **Infinite Jump**, **ClickTP (Ctrl+LMB)**, **WalkSpeed**, **JumpPower**
+
+### Misc, Observe & Telegram Bot
+- **FullBright**, **No Fog**, **Clear Blur**, **No Cam Shake**, **Anti-AFK**, **Rejoin / ServerHop**
+- **Freecam**, **Wraith Cam**, **Spectate Player**, **Session Stats**
+- **Telegram Alert & Control Bot:**
+  - Alerts on rare nights (`PSR` / `GSR` / `SSR`)
+  - Commands: `/start`, `/pity`, `/weather`, `/scraps`, `/screen`, `/status`
+  - Inline buttons under bot messages (`Auto Scraps`, `Auto Assist`, `Screen`)
+
+## Optional: Telegram `/screen` Helper (Windows)
+
+Because Roblox executors block native screenshot capture, `/screen` uses the optional local helper in [`tg_screen_helper/`](./tg_screen_helper):
+
+1. Install Python 3 (no extra pip packages required).
+2. Run [`tg_screen_helper/start_screen_helper.bat`](./tg_screen_helper/start_screen_helper.bat) before using `/screen` or the `Screen` button in Telegram.
+3. It listens locally on `127.0.0.1:17890` and captures only the `Roblox` window via Win32 GDI.
