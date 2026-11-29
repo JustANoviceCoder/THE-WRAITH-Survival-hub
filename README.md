@@ -29,7 +29,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 - **Silent Aim** (head aim + wallbang)
 - **Inf Hold / Instant Reload**
 - **Auto Assist** (M1 Garand / MP4 / Mark XIX / B50 — auto-un-sprints when running, skips GSR/SSR, stops on `Has Assisted!`)
-- **Melee KillAura**, **Fast Melee**, **Auto-Evade Wraith**, **Wraith Hitbox 14x**
+- **Melee KillAura** (Hitbox Touch & Range modes, 0-15 Hits/s, Auto-Equip, Multi-Melee Swap), **Fast Melee**, **Auto-Evade Wraith**, **Wraith Hitbox+ (10-200)**
 
 ### Scraps & Move
 - **Scrap ESP**, **Gift ESP** (Common / Uncommon / Rare / Exotic), **Free Keen Eye**
