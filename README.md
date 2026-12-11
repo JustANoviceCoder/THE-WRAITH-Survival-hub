@@ -42,13 +42,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 - **Freecam**, **Wraith Cam**, **Spectate Player**, **Session Stats**
 - **Telegram Alert & Control Bot:**
   - Alerts on rare nights (`PSR` / `GSR` / `SSR`)
-  - Commands: `/start`, `/pity`, `/weather`, `/scraps`, `/screen`, `/status`
-  - Inline buttons under bot messages (`Auto Scraps`, `Auto Assist`, `Screen`)
+  - Commands: `/start`, `/pity`, `/weather`, `/scraps`, `/screen`, `/app`, `/status`
+  - Inline buttons under bot messages (`Auto Scraps`, `Auto Assist`, `Screen`, `📱 Open Hub + Screen`)
 
-## Optional: Telegram `/screen` Helper (Windows)
+## Telegram Live Mini App & `/screen` Helper (Windows)
 
-Because Roblox executors block native screenshot capture, `/screen` uses the optional local helper in [`tg_screen_helper/`](./tg_screen_helper):
+Stream only the `Roblox` window live inside Telegram and control every Puzish Hub toggle, slider, dropdown, teleport, and mouse/keyboard action remotely:
 
-1. Install Python 3 (no extra pip packages required).
-2. Run [`tg_screen_helper/start_screen_helper.bat`](./tg_screen_helper/start_screen_helper.bat) before using `/screen` or the `Screen` button in Telegram.
-3. It listens locally on `127.0.0.1:17890` and captures only the `Roblox` window via Win32 GDI.
+1. Install Python 3 + Pillow (`pip install pillow`).
+2. Run [`tg_screen_helper/start_screen_helper.bat`](./tg_screen_helper/start_screen_helper.bat) (auto-downloads portable `cloudflared.exe` if missing).
+3. Keep it open alongside Puzish Hub — it starts an ephemeral Cloudflare Tunnel (`https://*.trycloudflare.com/app`), registers the bot's **Open Hub** menu button via Telegram `setChatMenuButton`, verifies Telegram `initData` HMAC-SHA256 against your configured `chat_id`, and syncs Hub UI state two-way over `127.0.0.1:17890`.

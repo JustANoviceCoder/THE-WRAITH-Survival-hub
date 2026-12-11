@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Puzish Hub — Live Control</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #080d17;
+      --bg-elev: #0f1726;
+      --bg-card: #131e33;
+      --bg-input: #192742;
+      --border: rgba(135, 206, 250, 0.16);
+      --border-strong: rgba(135, 206, 250, 0.34);
+      --text: #eaf3ff;
+      --muted: #8ea6c9;
+      --accent: #6ed2ff;
+      --accent-2: #3b9eff;
+      --ok: #3de09c;
+      --warn: #f6c453;
+      --err: #ff6b7b;
+      --radius: 12px;
+      --stream-h: 42vh;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 13px; overflow: hidden;
+      overscroll-behavior: none;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100dvh; width: 100%;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    /* TOP STREAM PANEL */
+    .stream-wrap {
+      position: relative; height: var(--stream-h); min-height: 150px;
+      background: #04070d; border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; flex-shrink: 0;
+      user-select: none;
+    }
+    .stream-wrap.collapsed { height: 40px !important; min-height: 40px; }
+    .stream-wrap.collapsed .stream-stage,
+    .stream-wrap.collapsed .pad-drawer { display: none; }
+    .stream-wrap.fullscreen {
+      position: fixed; inset: 0; z-index: 60; height: 100dvh !important;
+    }
+
+    .stream-bar {
+      height: 40px; padding: 0 10px; display: flex; align-items: center;
+      justify-content: space-between; gap: 8px;
+      background: rgba(11, 18, 32, 0.96); border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); box-shadow: 0 0 8px currentColor; flex-shrink: 0; }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+
+    .bar-actions { display: flex; align-items: center; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+    .bar-actions::-webkit-scrollbar { display: none; }
+
+    .pill-btn {
+      border: 1px solid var(--border); background: var(--bg-input); color: var(--text);
+      padding: 4px 8px; border-radius: 8px; font-size: 11px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; line-height: 1.3;
+    }
+    .pill-btn.active { background: rgba(110, 210, 255, 0.22); border-color: var(--accent); color: var(--accent); }
+    .pill-btn.danger { border-color: rgba(255, 107, 123, 0.45); color: #ff9ba6; }
+
+    .stream-stage {
+      position: relative; flex: 1; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; background: radial-gradient(circle at center, #0c1526 0%, #04070d 100%);
+      touch-action: none;
+    }
+    #streamImg {
+      max-width: 100%; max-height: 100%; width: 100%; height: 100%;
+      object-fit: contain; pointer-events: none; display: block;
+    }
+    .stream-overlay-msg {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
+      padding: 16px; color: var(--muted); background: rgba(4, 7, 13, 0.72);
+      pointer-events: none; gap: 6px;
+    }
+    .stream-overlay-msg.hidden { display: none; }
+    .stream-badge {
+      position: absolute; left: 8px; bottom: 8px; padding: 3px 7px; border-radius: 6px;
+      background: rgba(8, 13, 23, 0.78); border: 1px solid var(--border);
+      font-size: 10px; color: var(--muted); pointer-events: none;
+    }
+    .touch-ripple {
+      position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+      border-radius: 50%; border: 2px solid var(--accent); pointer-events: none;
+      animation: ripple 0.38s ease-out forwards;
+    }
+    @keyframes ripple {
+      from { transform: scale(0.4); opacity: 1; }
+      to { transform: scale(1.7); opacity: 0; }
+    }
+
+    /* VIRTUAL GAMEPAD DRAWER */
+    .pad-drawer {
+      background: #0b1220; border-top: 1px solid var(--border);
+      padding: 6px 8px; display: none; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 6px; flex-shrink: 0;
+    }
+    .pad-drawer.open { display: flex; }
+    .wasd-grid {
+      display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 30px);
+      gap: 4px;
+    }
+    .vkey {
+      border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text);
+      border-radius: 7px; font-weight: 700; font-size: 11px;
+      display: flex; align-items: center; justify-content: center;
+      padding: 0 7px; min-height: 30px; cursor: pointer; user-select: none; touch-action: none;
+    }
+    .vkey.pressed, .vkey:active { background: var(--accent-2); color: #fff; border-color: var(--accent); }
+    .keys-wrap { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; justify-content: flex-end; }
+
+    /* RESIZE SPLITTER */
+    .splitter {
+      height: 14px; background: #0c1424; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      cursor: row-resize; touch-action: none; flex-shrink: 0;
+    }
+    .splitter-grip { width: 42px; height: 4px; border-radius: 99px; background: rgba(142, 166, 201, 0.45); }
+
+    /* HUB PANEL */
+    .hub-panel {
+      flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg);
+    }
+    .telemetry-strip {
+      display: flex; gap: 6px; padding: 8px 10px 4px; overflow-x: auto; scrollbar-width: none; flex-shrink: 0;
+    }
+    .telemetry-strip::-webkit-scrollbar { display: none; }
+    .stat-chip {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 9px;
+      padding: 5px 9px; flex-shrink: 0; min-width: 72px;
+    }
+    .stat-k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-v { font-size: 12px; font-weight: 700; color: var(--text); margin-top: 1px; }
+
+    .hub-controls-bar {
+      padding: 6px 10px; display: flex; flex-direction: column; gap: 6px;
+      border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    .tabs-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+    .tabs-row::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
+      padding: 6px 11px; border-radius: 9px; font-weight: 600; font-size: 12px;
+      cursor: pointer; white-space: nowrap;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(110, 210, 255, 0.2), rgba(59, 158, 255, 0.22));
+      border-color: var(--accent); color: #fff;
+    }
+    .search-row { display: flex; gap: 6px; align-items: center; }
+    .search-input {
+      flex: 1; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
+      border-radius: 9px; padding: 7px 10px; font-size: 12px; outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
+    .hub-scroll {
+      flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .group-card {
+      background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .group-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--accent); border-bottom: 1px solid rgba(135, 206, 250, 0.1); padding-bottom: 5px;
+    }
+
+    .ctrl-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 4px 0;
+    }
+    .ctrl-col { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; }
+    .ctrl-label { font-size: 13px; font-weight: 500; color: var(--text); line-height: 1.25; }
+    .ctrl-sub { font-size: 11px; color: var(--muted); }
+
+    /* TOGGLE SWITCH */
+    .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider-track {
+      position: absolute; inset: 0; border-radius: 999px; background: #22324f;
+      border: 1px solid var(--border); transition: 0.18s; cursor: pointer;
+    }
+    .slider-track::before {
+      content: ""; position: absolute; width: 18px; height: 18px; left: 2px; top: 2px;
+      border-radius: 50%; background: #c5d7f2; transition: 0.18s;
+    }
+    .switch input:checked + .slider-track { background: rgba(61, 224, 156, 0.25); border-color: var(--ok); }
+    .switch input:checked + .slider-track::before { transform: translateX(20px); background: var(--ok); }
+
+    /* SLIDER */
+    .slider-head { display: flex; justify-content: space-between; align-items: center; }
+    .slider-val { font-weight: 700; color: var(--accent); font-size: 12px; }
+    .slider-ctrl { display: flex; align-items: center; gap: 8px; }
+    .range-input { flex: 1; accent-color: var(--accent); height: 22px; }
+    .step-btn {
+      width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg-input); color: var(--text); font-weight: 700; cursor: pointer;
+    }
+
+    /* SELECT / BUTTON */
+    .hub-select {
+      width: 100%; background: var(--bg-input); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 12px;
+    }
+    .hub-btn {
+      width: 100%; border: 1px solid var(--border-strong);
+      background: linear-gradient(135deg, rgba(59, 158, 255, 0.18), rgba(110, 210, 255, 0.1));
+      color: var(--text); border-radius: 9px; padding: 9px 12px;
+      font-weight: 600; font-size: 12px; cursor: pointer; text-align: center;
+    }
+    .hub-btn:active { transform: scale(0.985); }
+    .hub-btn.danger { border-color: rgba(255, 107, 123, 0.5); background: rgba(255, 107, 123, 0.15); color: #ffb3bc; }
+
+    .notice {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 14px; text-align: center; color: var(--muted); line-height: 1.45;
+    }
+    .notice b { color: var(--text); }
+  </style>
+</head>
+<body>
+<div class="app">
+  <!-- TOP: ROBLOX STREAM -->
+  <section class="stream-wrap" id="streamWrap">
+    <div class="stream-bar">
+      <div class="brand">
+        <span class="dot" id="connDot"></span>
+        <span id="hubTitle">Puzish Hub</span>
+      </div>
+      <div class="bar-actions">
+        <button class="pill-btn active" id="modeBtn" title="Touch/Mouse mode on Roblox screen">Tap: LMB</button>
+        <button class="pill-btn" id="streamModeBtn" title="Switch stream transport">MJPEG</button>
+        <button class="pill-btn" id="padBtn">Pad</button>
+        <button class="pill-btn" id="fsBtn">Full</button>
+        <button class="pill-btn" id="foldBtn">Hide</button>
+      </div>
+    </div>
+
+    <div class="stream-stage" id="streamStage">
+      <img id="streamImg" alt="Roblox Stream" />
+      <div class="stream-overlay-msg" id="streamOverlay">
+        <b>Connecting...</b>
+        <span>Waiting for auth & Roblox window</span>
+      </div>
+      <div class="stream-badge" id="streamBadge">--</div>
+    </div>
+
+    <div class="pad-drawer" id="padDrawer">
+      <div class="wasd-grid">
+        <div></div>
+        <button class="vkey" data-key="W">W</button>
+        <div></div>
+        <button class="vkey" data-key="A">A</button>
+        <button class="vkey" data-key="S">S</button>
+        <button class="vkey" data-key="D">D</button>
+      </div>
+      <div class="keys-wrap">
+        <button class="vkey" data-key="SPACE">Space</button>
+        <button class="vkey" data-key="E">E</button>
+        <button class="vkey" data-key="F">F</button>
+        <button class="vkey" data-key="Q">Q</button>
+        <button class="vkey" data-key="R">R</button>
+        <button class="vkey" data-key="SHIFT">Shift</button>
+        <button class="vkey" data-key="CTRL">Ctrl</button>
+        <button class="vkey" data-key="1">1</button>
+        <button class="vkey" data-key="2">2</button>
+        <button class="vkey" data-key="3">3</button>
+        <button class="vkey" data-key="INSERT">Ins</button>
+        <button class="vkey" id="wheelInBtn" data-wheel="120">Zoom+</button>
+        <button class="vkey" id="wheelOutBtn" data-wheel="-120">Zoom-</button>
+        <button class="vkey pill-btn danger" id="releaseAllBtn">Rel All</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SPLITTER -->
+  <div class="splitter" id="splitter" title="Drag to resize Roblox screen">
+    <div class="splitter-grip"></div>
+  </div>
+
+  <!-- BOTTOM: HUB UI -->
+  <section class="hub-panel">
+    <div class="telemetry-strip" id="telemetryStrip"></div>
+
+    <div class="hub-controls-bar">
+      <div class="tabs-row" id="tabsRow"></div>
+      <div class="search-row">
+        <input class="search-input" id="searchInput" type="search" placeholder="Search toggles, sliders, teleports..." />
+        <button class="pill-btn" id="kbToggleBtn" title="Forward hardware keyboard when stream focused">KB: Off</button>
+      </div>
+    </div>
+
+    <div class="hub-scroll" id="hubScroll">
+      <div class="notice" id="emptyNotice">
+        <b>Authenticating with Telegram...</b><br />
+        Ensure <code>tg_screen_helper.py</code> and Puzish Hub are running on your PC.
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) {
+    try { tg.ready(); tg.expand(); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (_) {}
+  }
+
+  let sid = "";
+  let currentState = null;
+  let activeTab = "";
+  let schemaRenderedKey = "";
+  let transport = "mjpeg"; // mjpeg | poll | off
+  let pointerMode = "click"; // click | rmb | hold | off
+  let kbForward = false;
+  let pollTimer = null;
+  let frameBusy = false;
+  const optimisticLocks = new Map(); // id -> expireMs
+
+  const el = {
+    streamWrap: document.getElementById("streamWrap"),
+    streamStage: document.getElementById("streamStage"),
+    streamImg: document.getElementById("streamImg"),
+    streamOverlay: document.getElementById("streamOverlay"),
+    streamBadge: document.getElementById("streamBadge"),
+    connDot: document.getElementById("connDot"),
+    hubTitle: document.getElementById("hubTitle"),
+    modeBtn: document.getElementById("modeBtn"),
+    streamModeBtn: document.getElementById("streamModeBtn"),
+    padBtn: document.getElementById("padBtn"),
+    padDrawer: document.getElementById("padDrawer"),
+    fsBtn: document.getElementById("fsBtn"),
+    foldBtn: document.getElementById("foldBtn"),
+    splitter: document.getElementById("splitter"),
+    telemetryStrip: document.getElementById("telemetryStrip"),
+    tabsRow: document.getElementById("tabsRow"),
+    searchInput: document.getElementById("searchInput"),
+    kbToggleBtn: document.getElementById("kbToggleBtn"),
+    hubScroll: document.getElementById("hubScroll"),
+  };
+
+  function haptic(kind = "light") {
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(kind); } catch (_) {}
+  }
+
+  async function apiFetch(path, opts = {}) {
+    const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+    if (sid) headers["X-Session"] = sid;
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    if (res.status === 401) {
+      sid = "";
+      await authenticate();
+      throw new Error("Re-authenticating");
+    }
+    return res;
+  }
+
+  async function authenticate() {
+    const initData = tg ? (tg.initData || "") : "";
+    if (!initData) {
+      showStreamOverlay("Open inside Telegram", "No Telegram initData found. Open via Bot Menu or Inline button.");
+      renderAuthError("Open this page through your Telegram Bot (Menu Button or inline 📱 button).");
+      return false;
+    }
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initData }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.sid) {
+        const msg = data.error || ("HTTP " + res.status);
+        showStreamOverlay("Auth blocked", msg);
+        renderAuthError("Authentication failed: " + msg);
+        return false;
+      }
+      sid = data.sid;
+      startStream();
+      return true;
+    } catch (e) {
+      showStreamOverlay("Helper unreachable", String(e));
+      return false;
+    }
+  }
+
+  function showStreamOverlay(title, sub) {
+    el.streamOverlay.classList.remove("hidden");
+    el.streamOverlay.innerHTML = `<b>${escapeHtml(title)}</b><span>${escapeHtml(sub || "")}</span>`;
+  }
+  function hideStreamOverlay() {
+    el.streamOverlay.classList.add("hidden");
+  }
+  function renderAuthError(msg) {
+    el.hubScroll.innerHTML = `<div class="notice"><b>Access Denied</b><br/>${escapeHtml(msg)}</div>`;
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // STREAM TRANSPORT
+  function startStream() {
+    if (!sid) return;
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (transport === "off") {
+      el.streamImg.removeAttribute("src");
+      showStreamOverlay("Stream paused", "Tap Off -> MJPEG to resume");
+      return;
+    }
+    if (transport === "mjpeg") {
+      el.streamImg.src = `/stream.mjpg?w=960&q=65&fps=12&sid=${encodeURIComponent(sid)}&t=${Date.now()}`;
+    } else {
+      el.streamImg.removeAttribute("src");
+      pollTimer = setInterval(fetchSingleFrame, 120);
+      fetchSingleFrame();
+    }
+  }
+
+  function fetchSingleFrame() {
+    if (!sid || transport !== "poll" || frameBusy) return;
+    if (!currentState || !currentState.roblox_up || currentState.roblox_minimized) return;
+    frameBusy = true;
+    const url = `/api/frame.jpg?w=960&q=68&sid=${encodeURIComponent(sid)}&t=${Date.now()}`;
+    const probe = new Image();
+    probe.onload = () => { el.streamImg.src = url; hideStreamOverlay(); frameBusy = false; };
+    probe.onerror = () => { frameBusy = false; };
+    probe.src = url;
+  }
+
+  el.streamImg.addEventListener("load", () => { hideStreamOverlay(); });
+  el.streamImg.addEventListener("error", () => {
+    if (transport === "mjpeg" && sid) {
+      transport = "poll";
+      el.streamModeBtn.textContent = "Poll";
+      startStream();
+    }
+  });
+
+  // INTERACTION ON STREAM STAGE
+  function getNormCoords(clientX, clientY) {
+    const img = el.streamImg;
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    // Account for object-fit: contain letterboxing
+    const natW = img.naturalWidth || rect.width;
+    const natH = img.naturalHeight || rect.height;
+    const scale = Math.min(rect.width / natW, rect.height / natH);
+    const drawW = natW * scale;
+    const drawH = natH * scale;
+    const offX = rect.left + (rect.width - drawW) / 2;
+    const offY = rect.top + (rect.height - drawH) / 2;
+    const nx = (clientX - offX) / drawW;
+    const ny = (clientY - offY) / drawH;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+    return { nx: Math.max(0, Math.min(1, nx)), ny: Math.max(0, Math.min(1, ny)), x: clientX, y: clientY };
+  }
+
+  function spawnRipple(clientX, clientY) {
+    const r = el.streamStage.getBoundingClientRect();
+    const d = document.createElement("div");
+    d.className = "touch-ripple";
+    d.style.left = (clientX - r.left) + "px";
+    d.style.top = (clientY - r.top) + "px";
+    el.streamStage.appendChild(d);
+    setTimeout(() => d.remove(), 400);
+  }
+
+  async function sendInput(payload) {
+    if (!sid) return;
+    try {
+      await apiFetch("/api/input", { method: "POST", body: JSON.stringify(payload) });
+    } catch (_) {}
+  }
+
+  let dragActive = false;
+  let lastMoveSent = 0;
+
+  el.streamStage.addEventListener("pointerdown", (ev) => {
+    if (pointerMode === "off") return;
+    const c = getNormCoords(ev.clientX, ev.clientY);
+    if (!c) return;
+    spawnRipple(c.x, c.y);
+    haptic("light");
+    if (pointerMode === "click") {
+      sendInput({ type: "click", nx: c.nx, ny: c.ny, button: "left" });
+    } else if (pointerMode === "rmb" || pointerMode === "hold") {
+      dragActive = true;
+      try { el.streamStage.setPointerCapture(ev.pointerId); } catch (_) {}
+      sendInput({ type: "mousedown", nx: c.nx, ny: c.ny, button: pointerMode === "rmb" ? "right" : "left" });
+    }
+  });
+
+  el.streamStage.addEventListener("pointermove", (ev) => {
+    if (!dragActive) return;
+    const now = performance.now();
+    if (now - lastMoveSent < 36) return;
+    lastMoveSent = now;
+    const c = getNormCoords(ev.clientX, ev.clientY);
+    if (c) sendInput({ type: "mousemove", nx: c.nx, ny: c.ny });
+  });
+
+  function endDrag(ev) {
+    if (!dragActive) return;
+    dragActive = false;
+    const c = getNormCoords(ev.clientX, ev.clientY);
+    sendInput({ type: "mouseup", nx: c ? c.nx : 0.5, ny: c ? c.ny : 0.5, button: pointerMode === "rmb" ? "right" : "left" });
+  }
+  el.streamStage.addEventListener("pointerup", endDrag);
+  el.streamStage.addEventListener("pointercancel", endDrag);
+  el.streamStage.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const c = getNormCoords(ev.clientX, ev.clientY);
+    if (c) sendInput({ type: "wheel", nx: c.nx, ny: c.ny, delta: ev.deltaY < 0 ? 120 : -120 });
+  }, { passive: false });
+
+  // STREAM BAR BUTTONS
+  const pointerModes = [
+    ["click", "Tap: LMB"],
+    ["rmb", "Drag: RMB"],
+    ["hold", "Drag: LMB"],
+    ["off", "Touch: Off"],
+  ];
+  let pmIdx = 0;
+  el.modeBtn.addEventListener("click", () => {
+    pmIdx = (pmIdx + 1) % pointerModes.length;
+    pointerMode = pointerModes[pmIdx][0];
+    el.modeBtn.textContent = pointerModes[pmIdx][1];
+    el.modeBtn.classList.toggle("active", pointerMode !== "off");
+  });
+
+  el.streamModeBtn.addEventListener("click", () => {
+    transport = transport === "mjpeg" ? "poll" : transport === "poll" ? "off" : "mjpeg";
+    el.streamModeBtn.textContent = transport === "mjpeg" ? "MJPEG" : transport === "poll" ? "Poll" : "Off";
+    el.streamModeBtn.classList.toggle("active", transport !== "off");
+    startStream();
+  });
+
+  el.padBtn.addEventListener("click", () => {
+    const open = el.padDrawer.classList.toggle("open");
+    el.padBtn.classList.toggle("active", open);
+  });
+
+  el.fsBtn.addEventListener("click", () => {
+    const fs = el.streamWrap.classList.toggle("fullscreen");
+    el.fsBtn.classList.toggle("active", fs);
+    el.fsBtn.textContent = fs ? "Exit" : "Full";
+  });
+
+  el.foldBtn.addEventListener("click", () => {
+    const col = el.streamWrap.classList.toggle("collapsed");
+    el.foldBtn.textContent = col ? "Show" : "Hide";
+  });
+
+  // VIRTUAL GAMEPAD KEYS
+  document.querySelectorAll(".vkey[data-key]").forEach((btn) => {
+    const key = btn.getAttribute("data-key");
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      btn.classList.add("pressed");
+      haptic("light");
+      sendInput({ type: "key_down", key });
+    });
+    const up = () => {
+      if (!btn.classList.contains("pressed")) return;
+      btn.classList.remove("pressed");
+      sendInput({ type: "key_up", key });
+    };
+    btn.addEventListener("pointerup", up);
+    btn.addEventListener("pointercancel", up);
+    btn.addEventListener("pointerleave", up);
+  });
+
+  document.querySelectorAll(".vkey[data-wheel]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const delta = parseInt(btn.getAttribute("data-wheel"), 10) || 120;
+      sendInput({ type: "wheel", nx: 0.5, ny: 0.5, delta });
+    });
+  });
+
+  document.getElementById("releaseAllBtn").addEventListener("click", () => {
+    document.querySelectorAll(".vkey.pressed").forEach((b) => b.classList.remove("pressed"));
+    sendInput({ type: "release_all" });
+    haptic("medium");
+  });
+
+  el.kbToggleBtn.addEventListener("click", () => {
+    kbForward = !kbForward;
+    el.kbToggleBtn.textContent = kbForward ? "KB: On" : "KB: Off";
+    el.kbToggleBtn.classList.toggle("active", kbForward);
+  });
+
+  const keyAlias = {
+    " ": "SPACE", "ArrowUp": "W", "ArrowDown": "S", "ArrowLeft": "A", "ArrowRight": "D",
+    "Shift": "SHIFT", "Control": "CTRL", "Tab": "TAB", "Escape": "ESCAPE", "Insert": "INSERT",
+  };
+  window.addEventListener("keydown", (e) => {
+    if (!kbForward || document.activeElement === el.searchInput) return;
+    const k = keyAlias[e.key] || e.key.toUpperCase();
+    if (/^[WASDEFQRGC1-9]$|^(SPACE|SHIFT|CTRL|TAB|ESCAPE|INSERT)$/.test(k)) {
+      e.preventDefault();
+      if (!e.repeat) sendInput({ type: "key_down", key: k });
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (!kbForward) return;
+    const k = keyAlias[e.key] || e.key.toUpperCase();
+    if (/^[WASDEFQRGC1-9]$|^(SPACE|SHIFT|CTRL|TAB|ESCAPE|INSERT)$/.test(k)) {
+      sendInput({ type: "key_up", key: k });
+    }
+  });
+
+  // SPLITTER DRAG RESIZE
+  let resizing = false;
+  el.splitter.addEventListener("pointerdown", (e) => {
+    resizing = true;
+    try { el.splitter.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!resizing) return;
+    const vh = Math.max(22, Math.min(72, (e.clientY / window.innerHeight) * 100));
+    document.documentElement.style.setProperty("--stream-h", vh.toFixed(1) + "vh");
+  });
+  window.addEventListener("pointerup", () => { resizing = false; });
+
+  // HUB ACTION SENDER
+  async function sendHubAction(type, name, value) {
+    if (!sid) return;
+    optimisticLocks.set(name, Date.now() + 1100);
+    try {
+      await apiFetch("/api/action", {
+        method: "POST",
+        body: JSON.stringify({ type, name, value }),
+      });
+    } catch (_) {}
+  }
+
+  // TELEMETRY & SCHEMA RENDERING
+  function renderTelemetry(state) {
+    const stats = state.stats || {};
+    const priority = ["Mode", "Phase", "Weather", "Luck", "Pity", "Ping", "Players", "Scraps"];
+    const keys = [];
+    for (const k of priority) if (stats[k] !== undefined && stats[k] !== "") keys.push(k);
+    for (const k of Object.keys(stats)) if (!keys.includes(k) && stats[k] !== "") keys.push(k);
+    el.telemetryStrip.innerHTML = keys.map((k) =>
+      `<div class="stat-chip"><div class="stat-k">${escapeHtml(k)}</div><div class="stat-v">${escapeHtml(stats[k])}</div></div>`
+    ).join("");
+  }
+
+  function renderSchema(state) {
+    const tabs = (state.schema && Array.isArray(state.schema.tabs)) ? state.schema.tabs : [];
+    const filter = el.searchInput.value.trim().toLowerCase();
+
+    if (!tabs.length) {
+      el.tabsRow.innerHTML = "";
+      el.hubScroll.innerHTML = `
+        <div class="notice">
+          <b>${state.hub_connected ? "Hub connected, awaiting menu schema..." : "Waiting for Puzish Hub in Roblox..."}</b><br/>
+          Execute <code>Wraith_Hub</code> inside Roblox; controls appear automatically within 2 seconds.
+        </div>`;
+      return;
+    }
+
+    if (!tabs.some((t) => t.id === activeTab)) activeTab = tabs[0].id;
+    const schemaKey = tabs.map((t) => t.id).join("|") + "::" + activeTab + "::" + filter;
+    if (schemaKey === schemaRenderedKey) {
+      syncControlValues(state);
+      return;
+    }
+    schemaRenderedKey = schemaKey;
+
+    el.tabsRow.innerHTML = tabs.map((t) =>
+      `<button class="tab-btn ${t.id === activeTab ? "active" : ""}" data-tab="${escapeHtml(t.id)}">${escapeHtml(t.title || t.id)}</button>`
+    ).join("");
+    el.tabsRow.querySelectorAll(".tab-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeTab = b.getAttribute("data-tab");
+        schemaRenderedKey = "";
+        renderSchema(currentState);
+      });
+    });
+
+    const selectedTabs = filter ? tabs : tabs.filter((t) => t.id === activeTab);
+    const frag = document.createDocumentFragment();
+
+    for (const tab of selectedTabs) {
+      for (const grp of (tab.groups || [])) {
+        const items = (grp.items || []).filter((it) => {
+          if (!filter) return true;
+          return String(it.text || it.id || "").toLowerCase().includes(filter) ||
+                 String(grp.title || "").toLowerCase().includes(filter);
+        });
+        if (!items.length) continue;
+
+        const card = document.createElement("div");
+        card.className = "group-card";
+        const gTitle = filter ? `${tab.title || tab.id} / ${grp.title}` : grp.title;
+        card.innerHTML = `<div class="group-title">${escapeHtml(gTitle)}</div>`;
+
+        for (const it of items) {
+          card.appendChild(buildControlElement(it, state));
+        }
+        frag.appendChild(card);
+      }
+    }
+
+    if (!frag.childNodes.length) {
+      el.hubScroll.innerHTML = `<div class="notice">No controls match "<b>${escapeHtml(filter)}</b>".</div>`;
+    } else {
+      el.hubScroll.innerHTML = "";
+      el.hubScroll.appendChild(frag);
+    }
+  }
+
+  function buildControlElement(it, state) {
+    if (it.kind === "toggle") {
+      const val = Boolean(state.toggles && state.toggles[it.id]);
+      const row = document.createElement("div");
+      row.className = "ctrl-row";
+      row.innerHTML = `
+        <div class="ctrl-label">${escapeHtml(it.text || it.id)}</div>
+        <label class="switch">
+          <input type="checkbox" data-ctrl-toggle="${escapeHtml(it.id)}" ${val ? "checked" : ""} />
+          <span class="slider-track"></span>
+        </label>`;
+      const inp = row.querySelector("input");
+      inp.addEventListener("change", () => {
+        haptic("light");
+        if (!state.toggles) state.toggles = {};
+        state.toggles[it.id] = inp.checked;
+        sendHubAction("toggle", it.id, inp.checked);
+      });
+      return row;
+    }
+
+    if (it.kind === "slider") {
+      const min = Number(it.min ?? 0);
+      const max = Number(it.max ?? 100);
+      const round = Number(it.round ?? 0);
+      const step = round > 0 ? Number((1 / Math.pow(10, round)).toFixed(round)) : (max - min >= 200 ? 10 : 1);
+      const raw = state.options && state.options[it.id] !== undefined ? Number(state.options[it.id]) : Number(it.default ?? min);
+      const col = document.createElement("div");
+      col.className = "ctrl-col";
+      col.innerHTML = `
+        <div class="slider-head">
+          <span class="ctrl-label">${escapeHtml(it.text || it.id)}</span>
+          <span class="slider-val" data-ctrl-val="${escapeHtml(it.id)}">${raw}${escapeHtml(it.suffix || "")}</span>
+        </div>
+        <div class="slider-ctrl">
+          <button class="step-btn" data-step="-1">-</button>
+          <input class="range-input" type="range" min="${min}" max="${max}" step="${step}" value="${raw}" data-ctrl-slider="${escapeHtml(it.id)}" />
+          <button class="step-btn" data-step="1">+</button>
+        </div>`;
+      const rng = col.querySelector("input");
+      const valEl = col.querySelector(".slider-val");
+      let sendDebounced = null;
+
+      const applyVal = (num) => {
+        const clamped = Math.max(min, Math.min(max, Number(num.toFixed(round))));
+        rng.value = clamped;
+        valEl.textContent = `${clamped}${it.suffix || ""}`;
+        if (!state.options) state.options = {};
+        state.options[it.id] = clamped;
+        optimisticLocks.set(it.id, Date.now() + 1300);
+        clearTimeout(sendDebounced);
+        sendDebounced = setTimeout(() => sendHubAction("option", it.id, clamped), 110);
+      };
+      rng.addEventListener("input", () => applyVal(Number(rng.value)));
+      col.querySelectorAll(".step-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          haptic("light");
+          applyVal(Number(rng.value) + Number(b.getAttribute("data-step")) * step);
+        });
+      });
+      return col;
+    }
+
+    if (it.kind === "dropdown") {
+      const col = document.createElement("div");
+      col.className = "ctrl-col";
+      const vals = Array.isArray(it.values) ? it.values : [];
+      const cur = state.options && state.options[it.id] !== undefined ? state.options[it.id] : (vals[0] || "");
+      col.innerHTML = `<div class="ctrl-label">${escapeHtml(it.text || it.id)}</div>`;
+      const sel = document.createElement("select");
+      sel.className = "hub-select";
+      sel.setAttribute("data-ctrl-select", it.id);
+      vals.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = String(v);
+        opt.textContent = String(v);
+        if (String(cur) === String(v)) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", () => {
+        haptic("light");
+        if (!state.options) state.options = {};
+        state.options[it.id] = sel.value;
+        sendHubAction("option", it.id, sel.value);
+      });
+      col.appendChild(sel);
+      return col;
+    }
+
+    if (it.kind === "button") {
+      const btn = document.createElement("button");
+      btn.className = "hub-btn" + (it.danger ? " danger" : "");
+      btn.textContent = it.text || it.id;
+      btn.addEventListener("click", () => {
+        haptic("medium");
+        btn.style.opacity = "0.65";
+        setTimeout(() => { btn.style.opacity = "1"; }, 260);
+        sendHubAction("button", it.id, it.arg !== undefined ? it.arg : true);
+      });
+      return btn;
+    }
+
+    const lbl = document.createElement("div");
+    lbl.className = "ctrl-sub";
+    lbl.textContent = it.text || "";
+    return lbl;
+  }
+
+  function syncControlValues(state) {
+    const now = Date.now();
+    document.querySelectorAll("[data-ctrl-toggle]").forEach((inp) => {
+      const id = inp.getAttribute("data-ctrl-toggle");
+      if ((optimisticLocks.get(id) || 0) > now) return;
+      if (state.toggles && state.toggles[id] !== undefined) {
+        inp.checked = Boolean(state.toggles[id]);
+      }
+    });
+    document.querySelectorAll("[data-ctrl-slider]").forEach((rng) => {
+      const id = rng.getAttribute("data-ctrl-slider");
+      if ((optimisticLocks.get(id) || 0) > now) return;
+      if (state.options && state.options[id] !== undefined) {
+        rng.value = state.options[id];
+        const valEl = document.querySelector(`[data-ctrl-val="${CSS.escape(id)}"]`);
+        if (valEl) {
+          const suffix = valEl.textContent.replace(/^-?\d+(\.\d+)?/, "");
+          valEl.textContent = `${state.options[id]}${suffix}`;
+        }
+      }
+    });
+    document.querySelectorAll("[data-ctrl-select]").forEach((sel) => {
+      const id = sel.getAttribute("data-ctrl-select");
+      if ((optimisticLocks.get(id) || 0) > now) return;
+      if (state.options && state.options[id] !== undefined) {
+        sel.value = String(state.options[id]);
+      }
+    });
+  }
+
+  el.searchInput.addEventListener("input", () => {
+    if (currentState) {
+      schemaRenderedKey = "";
+      renderSchema(currentState);
+    }
+  });
+
+  async function pollState() {
+    if (!sid) return;
+    try {
+      const res = await apiFetch("/api/state");
+      const st = await res.json();
+      if (!st || !st.ok) return;
+      currentState = st;
+
+      el.hubTitle.textContent = st.edition ? `Puzish Hub (${st.edition.split(" ")[0]})` : "Puzish Hub";
+      if (!st.roblox_up) {
+        el.connDot.className = "dot";
+        el.streamBadge.textContent = "Roblox: Offline";
+        showStreamOverlay("Roblox not running", "Launch Roblox on PC to stream its window");
+      } else if (st.roblox_minimized) {
+        el.connDot.className = "dot warn";
+        el.streamBadge.textContent = "Roblox: Minimized";
+        showStreamOverlay("Roblox minimized", "Restore Roblox window on PC to capture frames");
+      } else {
+        el.connDot.className = st.hub_connected ? "dot ok" : "dot warn";
+        el.streamBadge.textContent = st.hub_connected
+          ? `Live | Hub ${st.sync_age}s`
+          : "Roblox Open | Hub Off";
+        if (el.streamImg.complete && el.streamImg.naturalWidth > 0) hideStreamOverlay();
+      }
+
+      renderTelemetry(st);
+      renderSchema(st);
+    } catch (_) {}
+  }
+
+  authenticate().then((ok) => {
+    if (ok) pollState();
+    setInterval(pollState, 1200);
+  });
+})();
+</script>
+</body>
+</html>
