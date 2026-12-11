@@ -247,7 +247,7 @@
       </div>
       <div class="bar-actions">
         <button class="pill-btn active" id="modeBtn" title="Touch/Mouse mode on Roblox screen">Tap: LMB</button>
-        <button class="pill-btn" id="streamModeBtn" title="Switch stream transport">MJPEG</button>
+        <button class="pill-btn active" id="streamModeBtn" title="Switch stream transport">Loop</button>
         <button class="pill-btn" id="padBtn">Pad</button>
         <button class="pill-btn" id="fsBtn">Full</button>
         <button class="pill-btn" id="foldBtn">Hide</button>
@@ -328,11 +328,16 @@
   let currentState = null;
   let activeTab = "";
   let schemaRenderedKey = "";
-  let transport = "mjpeg"; // mjpeg | poll | off
+  let transport = "poll"; // poll (fetch-blob loop) | mjpeg | off
   let pointerMode = "click"; // click | rmb | hold | off
   let kbForward = false;
   let pollTimer = null;
   let frameBusy = false;
+  let streamGen = 0;
+  let lastBlobUrl = "";
+  let mjpegWatchdog = null;
+  let lastFrameMs = 0;
+  let authPromise = null;
   const optimisticLocks = new Map(); // id -> expireMs
 
   const el = {
@@ -367,7 +372,10 @@
     const res = await fetch(path, Object.assign({}, opts, { headers }));
     if (res.status === 401) {
       sid = "";
-      await authenticate();
+      if (!authPromise) {
+        authPromise = authenticate().finally(() => { authPromise = null; });
+      }
+      await authPromise;
       throw new Error("Re-authenticating");
     }
     return res;
@@ -381,6 +389,7 @@
       return false;
     }
     try {
+      showStreamOverlay("Authenticating...", "Connecting to PC helper");
       const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -394,6 +403,7 @@
         return false;
       }
       sid = data.sid;
+      showStreamOverlay("Loading Roblox screen...", "Requesting first frame");
       startStream();
       return true;
     } catch (e) {
@@ -417,39 +427,97 @@
   }
 
   // STREAM TRANSPORT
+  function stopStreamTimers() {
+    streamGen++;
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (mjpegWatchdog) { clearTimeout(mjpegWatchdog); mjpegWatchdog = null; }
+    frameBusy = false;
+  }
+
   function startStream() {
     if (!sid) return;
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    stopStreamTimers();
+    const myGen = streamGen;
     if (transport === "off") {
       el.streamImg.removeAttribute("src");
-      showStreamOverlay("Stream paused", "Tap Off -> MJPEG to resume");
+      showStreamOverlay("Stream paused", "Tap Off -> Loop to resume");
       return;
     }
     if (transport === "mjpeg") {
-      el.streamImg.src = `/stream.mjpg?w=960&q=65&fps=12&sid=${encodeURIComponent(sid)}&t=${Date.now()}`;
+      el.streamImg.src = `/stream.mjpg?w=720&q=58&fps=10&sid=${encodeURIComponent(sid)}&t=${Date.now()}`;
+      mjpegWatchdog = setTimeout(() => {
+        if (myGen === streamGen && transport === "mjpeg" && el.streamImg.naturalWidth === 0) {
+          transport = "poll";
+          el.streamModeBtn.textContent = "Loop";
+          startStream();
+        }
+      }, 3800);
     } else {
-      el.streamImg.removeAttribute("src");
-      pollTimer = setInterval(fetchSingleFrame, 120);
-      fetchSingleFrame();
+      fetchFrameLoop(myGen);
     }
   }
 
-  function fetchSingleFrame() {
-    if (!sid || transport !== "poll" || frameBusy) return;
-    if (!currentState || !currentState.roblox_up || currentState.roblox_minimized) return;
+  async function fetchFrameLoop(myGen) {
+    if (myGen !== streamGen || !sid || transport !== "poll") return;
+    if (currentState && (!currentState.roblox_up || currentState.roblox_minimized)) {
+      pollTimer = setTimeout(() => fetchFrameLoop(myGen), 600);
+      return;
+    }
     frameBusy = true;
-    const url = `/api/frame.jpg?w=960&q=68&sid=${encodeURIComponent(sid)}&t=${Date.now()}`;
-    const probe = new Image();
-    probe.onload = () => { el.streamImg.src = url; hideStreamOverlay(); frameBusy = false; };
-    probe.onerror = () => { frameBusy = false; };
-    probe.src = url;
+    const t0 = performance.now();
+    try {
+      const res = await fetch(`/api/frame.jpg?w=720&q=58&t=${Date.now()}`, {
+        headers: { "X-Session": sid },
+        cache: "no-store",
+      });
+      if (myGen !== streamGen || transport !== "poll") return;
+      if (res.status === 401) {
+        sid = "";
+        if (!authPromise) {
+          authPromise = authenticate().finally(() => { authPromise = null; });
+        }
+        await authPromise;
+        return;
+      }
+      if (!res.ok) {
+        let errTxt = "HTTP " + res.status;
+        try {
+          const j = await res.json();
+          if (j && j.error) errTxt = j.error;
+        } catch (_) {}
+        showStreamOverlay("Stream waiting", errTxt);
+        pollTimer = setTimeout(() => fetchFrameLoop(myGen), 700);
+        return;
+      }
+      const blob = await res.blob();
+      if (myGen !== streamGen || transport !== "poll") return;
+      const objUrl = URL.createObjectURL(blob);
+      const prevUrl = lastBlobUrl;
+      lastBlobUrl = objUrl;
+      lastFrameMs = Math.round(performance.now() - t0);
+      el.streamImg.onload = () => {
+        hideStreamOverlay();
+        if (prevUrl && prevUrl !== objUrl) {
+          try { URL.revokeObjectURL(prevUrl); } catch (_) {}
+        }
+      };
+      el.streamImg.src = objUrl;
+      pollTimer = setTimeout(() => fetchFrameLoop(myGen), 45);
+    } catch (e) {
+      if (myGen === streamGen && transport === "poll") {
+        showStreamOverlay("Frame fetch retry", String(e && e.message ? e.message : e));
+        pollTimer = setTimeout(() => fetchFrameLoop(myGen), 900);
+      }
+    } finally {
+      frameBusy = false;
+    }
   }
 
   el.streamImg.addEventListener("load", () => { hideStreamOverlay(); });
   el.streamImg.addEventListener("error", () => {
     if (transport === "mjpeg" && sid) {
       transport = "poll";
-      el.streamModeBtn.textContent = "Poll";
+      el.streamModeBtn.textContent = "Loop";
       startStream();
     }
   });
@@ -547,8 +615,8 @@
   });
 
   el.streamModeBtn.addEventListener("click", () => {
-    transport = transport === "mjpeg" ? "poll" : transport === "poll" ? "off" : "mjpeg";
-    el.streamModeBtn.textContent = transport === "mjpeg" ? "MJPEG" : transport === "poll" ? "Poll" : "Off";
+    transport = transport === "poll" ? "mjpeg" : transport === "mjpeg" ? "off" : "poll";
+    el.streamModeBtn.textContent = transport === "poll" ? "Loop" : transport === "mjpeg" ? "MJPEG" : "Off";
     el.streamModeBtn.classList.toggle("active", transport !== "off");
     startStream();
   });
@@ -893,10 +961,11 @@
         showStreamOverlay("Roblox minimized", "Restore Roblox window on PC to capture frames");
       } else {
         el.connDot.className = st.hub_connected ? "dot ok" : "dot warn";
+        const lat = lastFrameMs ? ` | ${lastFrameMs}ms` : "";
         el.streamBadge.textContent = st.hub_connected
-          ? `Live | Hub ${st.sync_age}s`
-          : "Roblox Open | Hub Off";
-        if (el.streamImg.complete && el.streamImg.naturalWidth > 0) hideStreamOverlay();
+          ? `Live${lat} | Hub ${st.sync_age}s`
+          : `Roblox Open${lat} | Hub Off`;
+        if (el.streamImg.naturalWidth > 0) hideStreamOverlay();
       }
 
       renderTelemetry(st);
