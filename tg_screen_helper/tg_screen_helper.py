@@ -717,24 +717,55 @@ def send_telegram_photo(token: str, chat_id: str, png_bytes: bytes, caption: str
         return json.loads(resp.read().decode("utf-8"))
 
 
-# === CLOUDFLARED TUNNEL MANAGER ===
+# === TUNNEL MANAGER (CLOUDFLARED -> LOCALHOST.RUN -> SERVEO AUTO-FALLBACK) ===
 cf_proc = None
 cf_stop = threading.Event()
+
+
+def _terminate_proc(proc):
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=2)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 def stop_cloudflared():
     global cf_proc
     cf_stop.set()
-    if cf_proc is not None:
-        try:
-            cf_proc.terminate()
-        except Exception:
-            pass
-        cf_proc = None
+    _terminate_proc(cf_proc)
+    cf_proc = None
 
 
 atexit.register(stop_cloudflared)
 atexit.register(release_all_held_inputs)
+
+
+def kill_stale_helper_processes():
+    """Terminate older tg_screen_helper / orphan cloudflared processes holding port 17890."""
+    my_pid = os.getpid()
+    ps_cmd = (
+        f"$me={my_pid}; "
+        "Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%' OR Name='cloudflared.exe'\" -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.ProcessId -ne $me -and ($_.Name -eq 'cloudflared.exe' -or $_.CommandLine -match 'tg_screen_helper') } | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        time.sleep(0.5)
+    except Exception:
+        pass
 
 
 def resolve_cloudflared_bin() -> str:
@@ -743,52 +774,200 @@ def resolve_cloudflared_bin() -> str:
     return shutil.which("cloudflared") or ""
 
 
-def cloudflared_worker():
-    global cf_proc
-    cf_bin = resolve_cloudflared_bin()
-    if not cf_bin:
-        with state_lock:
-            tunnel_state["status"] = "missing_cloudflared"
-            tunnel_state["last_error"] = "cloudflared.exe not found"
-        print("[c4] cloudflared.exe missing — Mini App HTTPS tunnel disabled", flush=True)
-        return
+def _probe_public_url(base_url: str, attempts: int = 3) -> bool:
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    target = base_url.rstrip("/") + "/healthz"
+    for idx in range(attempts):
+        if cf_stop.is_set():
+            return False
+        try:
+            req = urllib.request.Request(target, headers={"User-Agent": ua})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                if r.status == 200 and b'"ok"' in r.read():
+                    return True
+        except Exception:
+            pass
+        if idx + 1 < attempts:
+            time.sleep(1.2)
+    return False
 
+
+def _publish_tunnel_url(url: str, provider: str):
+    with state_lock:
+        prev = tunnel_state["public_url"]
+        tunnel_state["public_url"] = url
+        tunnel_state["status"] = f"online ({provider})"
+        tunnel_state["last_error"] = ""
+    if url != prev:
+        print(f"[c4] Mini App HTTPS URL ({provider}): {url}/app", flush=True)
+        threading.Thread(target=register_telegram_menu_button, daemon=True).start()
+
+
+def _wait_and_hold_tunnel(proc, public_url: str, provider: str):
+    _publish_tunnel_url(public_url, provider)
+    last_probe = time.monotonic()
+    while not cf_stop.is_set() and proc.poll() is None:
+        time.sleep(1.0)
+        if time.monotonic() - last_probe >= 30.0:
+            last_probe = time.monotonic()
+            if not _probe_public_url(public_url, attempts=2):
+                print(f"[c4] {provider} health probe failed, reconnecting...", flush=True)
+                _terminate_proc(proc)
+                break
+
+
+def _try_cloudflared(cf_bin: str) -> bool:
+    global cf_proc
+    if not cf_bin:
+        return False
+    print("[c4] Trying Cloudflare Tunnel...", flush=True)
+    proc = subprocess.Popen(
+        [cf_bin, "tunnel", "--url", f"http://{HOST}:{PORT}", "--no-autoupdate", "--protocol", "http2"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    cf_proc = proc
+    lines = []
+    state = {"url": "", "registered": False, "tls_eof": False}
+
+    def reader():
+        for line in proc.stdout:
+            lines.append(line)
+            m = TRYCLOUDFLARE_RE.search(line)
+            if m and not state["url"]:
+                state["url"] = m.group(0)
+            if "Registered tunnel connection" in line:
+                state["registered"] = True
+            if "TLS handshake with edge error" in line or "Unable to establish connection with Cloudflare edge" in line:
+                state["tls_eof"] = True
+
+    threading.Thread(target=reader, daemon=True).start()
+    t0 = time.monotonic()
+    while not cf_stop.is_set() and proc.poll() is None:
+        if state["tls_eof"] and (time.monotonic() - t0) > 3.5:
+            break
+        if state["url"] and state["registered"]:
+            if _probe_public_url(state["url"], attempts=3):
+                _wait_and_hold_tunnel(proc, state["url"], "cloudflare")
+                _terminate_proc(proc)
+                return True
+            break
+        if (time.monotonic() - t0) > 10.0:
+            break
+        time.sleep(0.25)
+
+    print("[c4] Cloudflare Tunnel unreachable/530 from this network, switching fallback...", flush=True)
+    _terminate_proc(proc)
+    if cf_proc is proc:
+        cf_proc = None
+    return False
+
+
+def _try_ssh_tunnel(provider: str, cmd: list[str], parser) -> bool:
+    global cf_proc
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        return False
+    print(f"[c4] Trying {provider} SSH HTTPS tunnel...", flush=True)
+    proc = subprocess.Popen(
+        [ssh_bin] + cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    cf_proc = proc
+    found = {"url": ""}
+
+    def reader():
+        for line in proc.stdout:
+            u = parser(line)
+            if u and not found["url"]:
+                found["url"] = u
+
+    threading.Thread(target=reader, daemon=True).start()
+    t0 = time.monotonic()
+    while not cf_stop.is_set() and proc.poll() is None:
+        if found["url"]:
+            if _probe_public_url(found["url"], attempts=3):
+                _wait_and_hold_tunnel(proc, found["url"], provider)
+                _terminate_proc(proc)
+                return True
+            break
+        if (time.monotonic() - t0) > 12.0:
+            break
+        time.sleep(0.25)
+
+    _terminate_proc(proc)
+    if cf_proc is proc:
+        cf_proc = None
+    return False
+
+
+def _parse_localhost_run(line: str) -> str:
+    s = line.strip()
+    if s.startswith("{"):
+        try:
+            d = json.loads(s)
+            addr = (d.get("data") or {}).get("address") or d.get("address") or ""
+            if addr and "lhr.life" in addr:
+                return addr if addr.startswith("https://") else "https://" + addr
+        except Exception:
+            pass
+    m = re.search(r"https://[a-z0-9-]+\.lhr\.life", line)
+    return m.group(0) if m else ""
+
+
+def _parse_serveo(line: str) -> str:
+    m = re.search(r"https://[a-z0-9.-]+\.serveo(?:usercontent)?\.(?:net|com)", line)
+    return m.group(0) if m else ""
+
+
+def cloudflared_worker():
+    cf_bin = resolve_cloudflared_bin()
     while not cf_stop.is_set():
         with state_lock:
             tunnel_state["status"] = "connecting"
             tunnel_state["public_url"] = ""
         try:
-            cf_proc = subprocess.Popen(
-                [cf_bin, "tunnel", "--url", f"http://{HOST}:{PORT}", "--no-autoupdate", "--protocol", "http2"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-            )
-            for line in cf_proc.stdout:
-                if cf_stop.is_set():
-                    break
-                m = TRYCLOUDFLARE_RE.search(line)
-                if m:
-                    url = m.group(0)
-                    with state_lock:
-                        prev = tunnel_state["public_url"]
-                        tunnel_state["public_url"] = url
-                        tunnel_state["status"] = "online"
-                        tunnel_state["last_error"] = ""
-                    if url != prev:
-                        print(f"[c4] Mini App HTTPS URL: {url}/app", flush=True)
-                        threading.Thread(target=register_telegram_menu_button, daemon=True).start()
-            cf_proc.wait()
+            if cf_bin and _try_cloudflared(cf_bin):
+                continue
+            if cf_stop.is_set():
+                break
+            lhr_args = [
+                "-T", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=8",
+                "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
+                "-R", f"80:{HOST}:{PORT}", "nokey@localhost.run", "--", "--output", "json",
+            ]
+            if _try_ssh_tunnel("localhost.run", lhr_args, _parse_localhost_run):
+                continue
+            if cf_stop.is_set():
+                break
+            srv_args = [
+                "-T", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=8",
+                "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
+                "-R", f"80:{HOST}:{PORT}", "serveo.net",
+            ]
+            if _try_ssh_tunnel("serveo.net", srv_args, _parse_serveo):
+                continue
+            with state_lock:
+                tunnel_state["status"] = "error"
+                tunnel_state["last_error"] = "all tunnels failed"
+            print("[c4] All HTTPS tunnels failed, retrying in 5s...", flush=True)
         except Exception as e:
             with state_lock:
                 tunnel_state["status"] = "error"
                 tunnel_state["last_error"] = str(e)
-            print(f"[c4] cloudflared error: {e}", flush=True)
+            print(f"[c4] tunnel worker error: {e}", flush=True)
         if not cf_stop.is_set():
-            time.sleep(3)
+            time.sleep(5)
 
 
 # === HTTP SERVER ===
@@ -801,8 +980,9 @@ class ScreenAndMiniAppHandler(http.server.BaseHTTPRequestHandler):
     def _is_direct_local(self) -> bool:
         if self.client_address[0] not in ("127.0.0.1", "::1"):
             return False
-        if self.headers.get("Cf-Ray") or self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For"):
-            return False
+        for hdr in ("Cf-Ray", "CF-Connecting-IP", "X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-IP"):
+            if self.headers.get(hdr):
+                return False
         return True
 
     def _extract_sid(self, parsed) -> str:
@@ -831,6 +1011,10 @@ class ScreenAndMiniAppHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if path == "/healthz":
+            self._send_json(200, {"ok": True})
+            return
 
         if path == "/ping":
             if not self._is_direct_local():
@@ -1065,11 +1249,32 @@ class ScreenAndMiniAppHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(e)})
 
 
+class SingleInstanceHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+def _acquire_instance_mutex():
+    return ctypes.windll.kernel32.CreateMutexW(None, True, "Local\\PuzishHubTgScreenHelper")
+
+
+def _bind_server_with_retry():
+    last_err = None
+    for _ in range(15):
+        try:
+            return SingleInstanceHTTPServer((HOST, PORT), ScreenAndMiniAppHandler)
+        except OSError as e:
+            last_err = e
+            time.sleep(0.4)
+    raise last_err
+
+
 if __name__ == "__main__":
+    kill_stale_helper_processes()
+    _instance_mutex = _acquire_instance_mutex()
     load_initial_tg_config()
     threading.Thread(target=safety_watchdog, daemon=True).start()
     threading.Thread(target=cloudflared_worker, daemon=True).start()
-    server = http.server.ThreadingHTTPServer((HOST, PORT), ScreenAndMiniAppHandler)
+    server = _bind_server_with_retry()
     print(f"[c4] Puzish Hub TG MiniApp Helper listening on http://{HOST}:{PORT}", flush=True)
     try:
         server.serve_forever()

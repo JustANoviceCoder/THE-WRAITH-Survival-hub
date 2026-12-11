@@ -1,5 +1,5 @@
 @echo off
-title Puzish Hub - TG Screen & Mini App Helper
+title Puzish Hub - TG Screen + Mini App Helper
 cd /d "%~dp0"
 if not exist "%~dp0cloudflared.exe" (
     echo [helper] cloudflared.exe not found, downloading portable binary...
