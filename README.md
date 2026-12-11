@@ -21,7 +21,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 - **No Cooldowns**, **Anti-Debuffs**, **Rad Barrier**
 - **Instant Prompts / Vest / Heal / Vitamins**, **Auto Adrenaline**
 - **Hazard Alerts**, **SR / PSR / GSR HUD**
-- **ESP:** Wraith ESP, TP Warning ESP, Player ESP, Orb ESP
+- **ESP:** Wraith ESP, Wraith Box ESP (red tracker rect), Wraith Tracers, TP Warning ESP, Player ESP, Orb ESP
 - **Teleports:** Fruit Plate, Weather Machine, Shop, Mythic, Hide, Cave, Spawn, Buildings
 
 ### Combat
@@ -37,6 +37,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 - **Fly**, **Noclip**, **Infinite Jump**, **ClickTP (Ctrl+LMB)**, **WalkSpeed**, **JumpPower**
 
 ### Misc, Observe & Telegram Bot
+- **UI & Keybinds:** Home tab (executor/account/live server stats/changelog), Christmas!! theme, Menu Blur & Snowflakes, keybinds on KillAura / Auto Assist / Auto Kill Wraith / Panic Mode
 - **FullBright**, **No Fog**, **Clear Blur**, **No Cam Shake**, **Anti-AFK**, **Rejoin / ServerHop**
 - **Freecam**, **Wraith Cam**, **Spectate Player**, **Session Stats**
 - **Telegram Alert & Control Bot:**
