@@ -198,6 +198,8 @@ local cfg = {
     AutoLootItems = false,
     AntiLootAnchor = false,
     AutoSkipDay = false,
+    SmartLootPriority = false,
+    SkipLowScraps = false,
     -- Movement (Adonis Bypassed)
     Fly = false,
     FlySpeed = 65,
@@ -223,6 +225,10 @@ local cfg = {
     TgChatId = "",
     StaffDetector = false,
     StaffAutoHop = false,
+    StaffLegitSwitch = false,
+    LuckHunter = false,
+    MinLuckPct = 200,
+    MaxNightTimer = 300,
 }
 
 local sessionStats = {
@@ -2887,8 +2893,27 @@ end
 local function getAllScrapAndLootItems()
     local list = {}
     local seen = {}
+    local function getItemScore(inst)
+        local nl = string.lower(inst.Name)
+        local tier = tonumber(inst:GetAttribute("Tier"))
+        if CollectionService:HasTag(inst, "LootObject") or string.find(nl, "gift") then
+            if tier == 4 or string.find(nl, "exotic") then return 100000 end
+            if tier == 3 or string.find(nl, "rare") then return 50000 end
+            if tier == 2 or string.find(nl, "uncommon") then return 20000 end
+            return 10000
+        end
+        return tonumber(inst:GetAttribute("bonus")) or 0
+    end
     local function add(inst)
         if inst and inst.Parent and not seen[inst] then
+            if cfg.SkipLowScraps then
+                local nl = string.lower(inst.Name)
+                local isLoot = CollectionService:HasTag(inst, "LootObject") or string.find(nl, "gift") ~= nil
+                local bonus = tonumber(inst:GetAttribute("bonus")) or 0
+                if not isLoot and bonus < 25 then
+                    return
+                end
+            end
             seen[inst] = true
             table.insert(list, inst)
         end
@@ -2900,6 +2925,9 @@ local function getAllScrapAndLootItems()
         for _, c in ipairs(folder:GetChildren()) do add(c) end
     end
     table.sort(list, function(a, b)
+        if cfg.SmartLootPriority then
+            return getItemScore(a) > getItemScore(b)
+        end
         local ba = tonumber(a:GetAttribute("bonus")) or (CollectionService:HasTag(a, "LootObject") and 5000 or 0)
         local bb = tonumber(b:GetAttribute("bonus")) or (CollectionService:HasTag(b, "LootObject") and 5000 or 0)
         return ba > bb
@@ -3783,6 +3811,8 @@ gbScraps:AddToggle("KeenEyeUnlock", { Text = "Free Keen Eye", Tooltip = "Unlocks
 gbScraps:AddToggle("AutoScraps", { Text = "Auto Scraps", Tooltip = "Auto-collects scraps safely around radiation zones", Default = cfg.AutoScraps, Callback = function(v) cfg.AutoScraps = v end })
 gbScraps:AddToggle("AutoLoot", { Text = "Auto Loot Gifts", Tooltip = "Auto-loots nearby gifts and crates", Default = cfg.AutoLoot, Callback = function(v) cfg.AutoLoot = v end })
 gbScraps:AddToggle("AutoLootItems", { Text = "Loot Gift Tools", Tooltip = "Collects tools as well as Points from gifts/crates", Default = cfg.AutoLootItems, Callback = function(v) cfg.AutoLootItems = v end })
+gbScraps:AddToggle("SmartLootPriority", { Text = "Smart Loot Priority", Tooltip = "Collect Exotic/Rare gifts first, then Uncommon/Common & high scraps", Default = cfg.SmartLootPriority, Callback = function(v) cfg.SmartLootPriority = v end })
+gbScraps:AddToggle("SkipLowScraps", { Text = "Skip Low Scraps (<25P)", Tooltip = "Auto-farm ignores cheap scraps and targets gifts/high-bonus drops", Default = cfg.SkipLowScraps, Callback = function(v) cfg.SkipLowScraps = v end })
 gbScraps:AddToggle("AntiLootAnchor", { Text = "Anti-Loot Anchor", Tooltip = "Prevents character freeze when opening crates/gifts", Default = cfg.AntiLootAnchor, Callback = function(v) cfg.AntiLootAnchor = v end })
 gbScraps:AddToggle("AutoSkipDay", { Text = "Auto Skip Day (<=119s)", Tooltip = "When Day <= 119s, pauses AutoScraps, TPs to Shop, waits 1s, skips day & returns (active only when enabled)", Default = cfg.AutoSkipDay, Callback = function(v)
     cfg.AutoSkipDay = v
@@ -3886,6 +3916,25 @@ end }):AddButton({ Text = "ServerHop", Tooltip = "Join a different public server
     end
     TeleportService:Teleport(game.PlaceId, lp)
 end })
+gbMisc:AddToggle("LuckHunter", {
+    Text = "Luck & Night Hunter",
+    Tooltip = "Auto-hops public servers (with AutoExec) until Min Luck % & Max Timer match",
+    Default = cfg.LuckHunter,
+    Callback = function(v)
+        cfg.LuckHunter = v
+        if antiDebuff.saveLuckHunterState then antiDebuff.saveLuckHunterState(v) end
+        if v and antiDebuff.checkAndHopLuckHunter then
+            task.spawn(antiDebuff.checkAndHopLuckHunter, false)
+        end
+    end,
+})
+gbMisc:AddSlider("MinLuckPct", { Text = "Min Server Luck (%)", Tooltip = "Minimum total server+donation luck to stop hopping", Default = cfg.MinLuckPct, Min = 100, Max = 500, Rounding = 0, Callback = function(v) cfg.MinLuckPct = v end })
+gbMisc:AddSlider("MaxNightTimer", { Text = "Max Timer (s)", Tooltip = "300 = any time; lower = hop unless Night or timer <= threshold", Default = cfg.MaxNightTimer, Min = 30, Max = 300, Rounding = 0, Callback = function(v) cfg.MaxNightTimer = v end })
+gbMisc:AddButton({ Text = "Hop High-Luck Server", Tooltip = "Check current server and hop cleanly to search for high luck", Func = function()
+    if antiDebuff.checkAndHopLuckHunter then
+        task.spawn(antiDebuff.checkAndHopLuckHunter, true)
+    end
+end })
 end
 
 local spectateDrop, SessionLabel
@@ -3988,6 +4037,9 @@ local function scanStaffPlayers(manual)
         if cfg.TgNotify then
             tgSendRaw("⚠️ <b>[THE WRAITH] " .. msg .. "</b>", false)
         end
+        if cfg.StaffLegitSwitch and antiDebuff.triggerLegitSwitch then
+            antiDebuff.triggerLegitSwitch(true)
+        end
         if cfg.StaffAutoHop then
             task.delay(0.5, serverHopNow)
         end
@@ -4011,8 +4063,160 @@ gbStaff:AddToggle("StaffAutoHop", {
     Default = cfg.StaffAutoHop,
     Callback = function(v) cfg.StaffAutoHop = v end,
 })
+gbStaff:AddToggle("StaffLegitSwitch", {
+    Text = "Auto-Legit on Staff",
+    Tooltip = "Switches to stealth legit profile (disables ESP/Fly/high KillAura) when staff joins",
+    Default = cfg.StaffLegitSwitch,
+    Callback = function(v) cfg.StaffLegitSwitch = v end,
+})
 staffLbl = gbStaff:AddLabel("Staff on server: None", true)
 gbStaff:AddButton({ Text = "Scan Staff Now", Tooltip = "Check current server for staff", Func = function() scanStaffPlayers(true) end })
+    :AddButton({ Text = "Legit Switch", Tooltip = "Instantly switch to stealth legit profile", Func = function()
+        if antiDebuff.triggerLegitSwitch then antiDebuff.triggerLegitSwitch(false) end
+    end })
+end
+
+-- === LUCK & NIGHT HUNTER PERSISTENCE + HOPPER + LEGIT STEALTH ===
+do
+    local LUCK_FILE = "PuzishHub/wraith/luck_hunter.json"
+    local visitedJobs = {}
+    local hoppingNow = false
+
+    local function readLuckFile()
+        if not (isfile and readfile and isfile(LUCK_FILE)) then return nil end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(LUCK_FILE)) end)
+        return ok and type(data) == "table" and data or nil
+    end
+
+    local function writeLuckFile(activeFlag)
+        if not writefile then return end
+        pcall(function()
+            local list = {}
+            for _, j in ipairs(visitedJobs) do table.insert(list, j) end
+            writefile(LUCK_FILE, HttpService:JSONEncode({
+                active = activeFlag == true,
+                minLuck = tonumber(cfg.MinLuckPct) or 200,
+                maxTimer = tonumber(cfg.MaxNightTimer) or 300,
+                visited = list,
+            }))
+        end)
+    end
+
+    antiDebuff.saveLuckHunterState = function(activeFlag)
+        writeLuckFile(activeFlag)
+    end
+
+    local function serverHopFresh()
+        if hoppingNow then return end
+        hoppingNow = true
+        table.insert(visitedJobs, game.JobId)
+        while #visitedJobs > 20 do table.remove(visitedJobs, 1) end
+        writeLuckFile(true)
+
+        local seen = {}
+        for _, j in ipairs(visitedJobs) do seen[j] = true end
+        local ok, res = pcall(function()
+            return HttpService:JSONDecode(game:HttpGet(
+                ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)
+            ))
+        end)
+        if ok and type(res) == "table" and type(res.data) == "table" then
+            for _, s in ipairs(res.data) do
+                if s.id and s.id ~= game.JobId and not seen[s.id] and (tonumber(s.playing) or 0) < (tonumber(s.maxPlayers) or 0) then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, lp)
+                    return
+                end
+            end
+        end
+        serverHopNow()
+    end
+
+    antiDebuff.checkAndHopLuckHunter = function(forceManual)
+        if not alive then return end
+        local s = getGameSnapshot()
+        local minL = tonumber(cfg.MinLuckPct) or 200
+        local maxT = tonumber(cfg.MaxNightTimer) or 300
+        local luckOk = (s.totalLuckPct >= minL)
+        local timeOk = (maxT >= 300) or (s.phase == "Night") or (s.curTime <= maxT)
+
+        if luckOk and timeOk then
+            cfg.LuckHunter = false
+            writeLuckFile(false)
+            if Library and Library.Toggles and Library.Toggles.LuckHunter then
+                pcall(function() Library.Toggles.LuckHunter:SetValue(false) end)
+            end
+            local msg = string.format("Luck Hunter match: Luck %d%% | %s (%ds)", s.totalLuckPct, s.phase, s.curTime)
+            Library:Notify(msg, 6)
+            if cfg.TgNotify then
+                tgSendRaw("🍀 <b>[THE WRAITH] " .. msg .. "</b>", false, buildTgControlMarkup())
+            end
+            return true
+        end
+
+        if forceManual or cfg.LuckHunter then
+            Library:Notify(string.format("Luck %d%% < %d%% or timer %ds > %ds -> hopping...", s.totalLuckPct, minL, s.curTime, maxT), 3)
+            task.wait(1.2)
+            if cfg.LuckHunter or forceManual then
+                serverHopFresh()
+            end
+        end
+        return false
+    end
+
+    task.spawn(function()
+        local saved = readLuckFile()
+        if saved and saved.active == true then
+            if type(saved.visited) == "table" then visitedJobs = saved.visited end
+            cfg.LuckHunter = true
+            if tonumber(saved.minLuck) then cfg.MinLuckPct = tonumber(saved.minLuck) end
+            if tonumber(saved.maxTimer) then cfg.MaxNightTimer = tonumber(saved.maxTimer) end
+            task.wait(2.5)
+            if Library and Library.Toggles and Library.Toggles.LuckHunter then
+                pcall(function() Library.Toggles.LuckHunter:SetValue(true) end)
+            end
+            if Library and Library.Options then
+                if Library.Options.MinLuckPct then pcall(function() Library.Options.MinLuckPct:SetValue(cfg.MinLuckPct) end) end
+                if Library.Options.MaxNightTimer then pcall(function() Library.Options.MaxNightTimer:SetValue(cfg.MaxNightTimer) end) end
+            end
+            antiDebuff.checkAndHopLuckHunter(false)
+        end
+    end)
+
+    antiDebuff.triggerLegitSwitch = function(fromStaff)
+        local stealthDisable = {
+            "Fly", "Noclip", "SpeedEnabled", "JumpEnabled", "ClickTP", "InfJump", "Freecam",
+            "WraithESP", "WraithBoxESP", "WraithTracers", "WraithRGB", "TPWarningESP",
+            "PlayerESP", "ScrapESP", "GiftESP", "OrbESP", "AutoScraps", "AutoLoot",
+            "AutoSkipDay", "AutoKillWraith", "AutoAssist", "AutoEvade", "FastMelee",
+            "Multishot", "SilentAim", "LuckHunter", "AutoOrbitWraith",
+        }
+        for _, key in ipairs(stealthDisable) do
+            if cfg[key] ~= nil then cfg[key] = false end
+            local tog = Library and Library.Toggles and Library.Toggles[key]
+            if tog and type(tog.SetValue) == "function" then
+                pcall(function() if tog.Value ~= false then tog:SetValue(false) end end)
+            end
+        end
+        cfg.MeleeRate = 6
+        if Options and Options.MeleeRate and type(Options.MeleeRate.SetValue) == "function" then
+            pcall(function() Options.MeleeRate:SetValue(6) end)
+        end
+        writeLuckFile(false)
+        pcall(setFlyState, false)
+        pcall(setNoclipState, false)
+        pcall(setFreecamState, false)
+        pcall(clearTPWarnings)
+        pcall(clearOrbESP)
+        if antiDebuff.clearWraithOverlay then pcall(antiDebuff.clearWraithOverlay) end
+        if antiDebuff.clearWraithHighlights then pcall(antiDebuff.clearWraithHighlights) end
+        if antiDebuff.saveLuckHunterState then pcall(antiDebuff.saveLuckHunterState, false) end
+        local _, hum = getChar()
+        if hum then
+            hum.WalkSpeed = 16
+            hum.JumpPower = 50
+        end
+        Library:Notify(fromStaff and "Staff joined -> Switched to Stealth Legit profile!" or "Stealth Legit Mode enabled!", 4)
+    end
 end
 
 task.spawn(function()
@@ -4759,6 +4963,8 @@ do
                                 { kind = "toggle", id = "AutoScraps", text = "Auto Scraps" },
                                 { kind = "toggle", id = "AutoLoot", text = "Auto Loot Gifts" },
                                 { kind = "toggle", id = "AutoLootItems", text = "Loot Gift Tools" },
+                                { kind = "toggle", id = "SmartLootPriority", text = "Smart Loot Priority" },
+                                { kind = "toggle", id = "SkipLowScraps", text = "Skip Low Scraps (<25P)" },
                                 { kind = "toggle", id = "AntiLootAnchor", text = "Anti-Loot Anchor" },
                                 { kind = "toggle", id = "AutoSkipDay", text = "Auto Skip Day (<=119s)" },
                                 { kind = "button", id = "collect_scraps", text = "Collect All Scraps" },
@@ -4803,8 +5009,14 @@ do
                                 { kind = "toggle", id = "SpectateBoss", text = "Wraith Cam" },
                                 { kind = "toggle", id = "StaffDetector", text = "Staff Detector" },
                                 { kind = "toggle", id = "StaffAutoHop", text = "Auto-Hop on Staff" },
+                                { kind = "toggle", id = "StaffLegitSwitch", text = "Auto-Legit on Staff" },
+                                { kind = "toggle", id = "LuckHunter", text = "Luck & Night Hunter" },
+                                { kind = "slider", id = "MinLuckPct", text = "Min Server Luck (%)", min = 100, max = 500, round = 0 },
+                                { kind = "slider", id = "MaxNightTimer", text = "Max Timer (s)", min = 30, max = 300, round = 0 },
                                 { kind = "toggle", id = "TgNotify", text = "Telegram Alerts" },
+                                { kind = "button", id = "hop_luck_server", text = "Hop High-Luck Server" },
                                 { kind = "button", id = "scan_staff", text = "Scan Staff Now" },
+                                { kind = "button", id = "legit_switch", text = "Legit Switch", danger = true },
                                 { kind = "button", id = "reset_session", text = "Reset Session" },
                                 { kind = "button", id = "rejoin", text = "Rejoin Server" },
                                 { kind = "button", id = "server_hop", text = "ServerHop" },
@@ -4892,6 +5104,12 @@ do
                 end
             end,
             scan_staff = function() scanStaffPlayers(true) end,
+            hop_luck_server = function()
+                if antiDebuff.checkAndHopLuckHunter then antiDebuff.checkAndHopLuckHunter(true) end
+            end,
+            legit_switch = function()
+                if antiDebuff.triggerLegitSwitch then antiDebuff.triggerLegitSwitch(false) end
+            end,
             reset_session = function()
                 sessionStats.nights = 0
                 sessionStats.scraps = 0
@@ -5965,6 +6183,7 @@ do
         pcall(clearOrbESP)
         if antiDebuff.clearWraithOverlay then pcall(antiDebuff.clearWraithOverlay) end
         if antiDebuff.clearWraithHighlights then pcall(antiDebuff.clearWraithHighlights) end
+        if antiDebuff.saveLuckHunterState then pcall(antiDebuff.saveLuckHunterState, false) end
         table.clear(orbCache)
 
         for _, info in ipairs(getMonsters()) do
