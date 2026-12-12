@@ -183,6 +183,9 @@ local cfg = {
     WraithESP = false,
     WraithBoxESP = false,
     WraithTracers = false,
+    WraithRGB = false,
+    WraithRGBSpeed = 0.45,
+    WraithColor = Color3.fromRGB(255, 45, 45),
     TPWarningESP = false,
     PlayerESP = false,
     ScrapESP = false,
@@ -282,11 +285,15 @@ end
 local function getMonsters()
     local list = {}
     local seen = {}
+    local st = workspace:FindFirstChild("Storage")
     local function add(m)
         if m and m:IsA("Model") and not seen[m] and not Players:GetPlayerFromCharacter(m) then
+            if not m:IsDescendantOf(workspace) or (st and m:IsDescendantOf(st)) then
+                return
+            end
             local hum = m:FindFirstChildOfClass("Humanoid")
             local head = m:FindFirstChild("Head")
-            local hrp = m:FindFirstChild("HumanoidRootPart") or head or m:FindFirstChildWhichIsA("BasePart")
+            local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or head or m:FindFirstChildWhichIsA("BasePart")
             if hum and hum.Health > 0 and hrp then
                 seen[m] = true
                 table.insert(list, { Model = m, Hum = hum, Part = hrp, Head = head or hrp })
@@ -301,8 +308,6 @@ local function getMonsters()
         for _, e in ipairs(ents:GetChildren()) do add(e) end
     end
     for _, npc in ipairs(CollectionService:GetTagged("NPC")) do add(npc) end
-    local z = workspace:FindFirstChild("Zombie")
-    if z then add(z) end
     return list
 end
 
@@ -3635,9 +3640,27 @@ do
 local gbSurvVis = Tabs.Survival:AddRightGroupbox("Alerts, ESP & TP", "ph:eye")
 gbSurvVis:AddToggle("HazardAlerts", { Text = "Hazard Alerts", Tooltip = "Boss attack and hazard warnings", Default = cfg.HazardAlerts, Callback = function(v) cfg.HazardAlerts = v end })
 gbSurvVis:AddToggle("SpecialRoundHUD", { Text = "SR/PSR/GSR HUD", Tooltip = "Top HUD with mode, phase, timer, weather & pity", Default = cfg.SpecialRoundHUD, Callback = function(v) cfg.SpecialRoundHUD = v; readShopPityCounters(false) end })
-gbSurvVis:AddToggle("WraithESP", { Text = "Wraith ESP", Tooltip = "Highlights entities through walls", Default = cfg.WraithESP, Callback = function(v) cfg.WraithESP = v end })
-gbSurvVis:AddToggle("WraithBoxESP", { Text = "Wraith Box ESP", Tooltip = "Clean red 2D tracker rectangle on Wraith (NV style, no extra text)", Default = cfg.WraithBoxESP, Callback = function(v) cfg.WraithBoxESP = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
-gbSurvVis:AddToggle("WraithTracers", { Text = "Wraith Tracers", Tooltip = "Red tracer lines from bottom-center screen to Wraith entities", Default = cfg.WraithTracers, Callback = function(v) cfg.WraithTracers = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
+gbSurvVis:AddToggle("WraithESP", {
+    Text = "Wraith ESP",
+    Tooltip = "Highlights active Wraith through walls (only when on map)",
+    Default = cfg.WraithESP,
+    Callback = function(v)
+        cfg.WraithESP = v
+        if not v and antiDebuff.clearWraithHighlights then antiDebuff.clearWraithHighlights() end
+    end,
+}):AddColorPicker("WraithColor", {
+    Default = cfg.WraithColor,
+    Title = "Wraith ESP Color",
+    Callback = function(v)
+        if typeof(v) == "Color3" then
+            cfg.WraithColor = v
+        end
+    end,
+})
+gbSurvVis:AddToggle("WraithBoxESP", { Text = "Wraith Box ESP", Tooltip = "Clean 2D tracker rectangle on Wraith (only when on map)", Default = cfg.WraithBoxESP, Callback = function(v) cfg.WraithBoxESP = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
+gbSurvVis:AddToggle("WraithTracers", { Text = "Wraith Tracers", Tooltip = "Single tracer line from bottom-center screen to active Wraith", Default = cfg.WraithTracers, Callback = function(v) cfg.WraithTracers = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
+gbSurvVis:AddToggle("WraithRGB", { Text = "Wraith Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Wraith ESP, Box & Tracers", Default = cfg.WraithRGB, Callback = function(v) cfg.WraithRGB = v end })
+gbSurvVis:AddSlider("WraithRGBSpeed", { Text = "Wraith RGB Speed", Tooltip = "Rainbow color cycling speed", Default = cfg.WraithRGBSpeed, Min = 0.1, Max = 2.0, Rounding = 2, Callback = function(v) cfg.WraithRGBSpeed = v end })
 gbSurvVis:AddToggle("TPWarningESP", { Text = "TP Warning ESP", Tooltip = "Shows Wraith teleport destination", Default = cfg.TPWarningESP, Callback = function(v) cfg.TPWarningESP = v; if not v then clearTPWarnings() end end })
 gbSurvVis:AddToggle("PlayerESP", { Text = "Player ESP", Tooltip = "Name, HP (0-100), held tool & distance", Default = cfg.PlayerESP, Callback = function(v) cfg.PlayerESP = v end })
 gbSurvVis:AddToggle("OrbESP", { Text = "Orb ESP", Tooltip = "Highlights orbs on map with distance", Default = cfg.OrbESP, Callback = function(v) cfg.OrbESP = v; if not v then clearOrbESP() end end })
@@ -4635,6 +4658,8 @@ do
                                 { kind = "toggle", id = "WraithESP", text = "Wraith ESP" },
                                 { kind = "toggle", id = "WraithBoxESP", text = "Wraith Box ESP" },
                                 { kind = "toggle", id = "WraithTracers", text = "Wraith Tracers" },
+                                { kind = "toggle", id = "WraithRGB", text = "Wraith Rainbow RGB" },
+                                { kind = "slider", id = "WraithRGBSpeed", text = "Wraith RGB Speed", min = 0.1, max = 2.0, round = 2 },
                                 { kind = "toggle", id = "TPWarningESP", text = "TP Warning ESP" },
                                 { kind = "toggle", id = "OrbESP", text = "Orb ESP" },
                                 { kind = "button", id = "heal_plate", text = "Heal (Fruit Plate)" },
@@ -5909,6 +5934,7 @@ do
         pcall(clearTPWarnings)
         pcall(clearOrbESP)
         if antiDebuff.clearWraithOverlay then pcall(antiDebuff.clearWraithOverlay) end
+        if antiDebuff.clearWraithHighlights then pcall(antiDebuff.clearWraithHighlights) end
         table.clear(orbCache)
 
         for _, info in ipairs(getMonsters()) do
@@ -6116,21 +6142,27 @@ task.spawn(function()
         end
 
         pcall(function()
+            local wInfo = antiDebuff.getWraithEspTarget and antiDebuff.getWraithEspTarget() or nil
+            local wModel = wInfo and wInfo.Model or nil
+            if cfg.WraithESP and wModel then
+                local col = antiDebuff.getWraithColor and antiDebuff.getWraithColor() or Color3.fromRGB(255, 45, 45)
+                local hl = wModel:FindFirstChild("C4_WraithESP")
+                if not hl then
+                    hl = Instance.new("Highlight")
+                    hl.Name = "C4_WraithESP"
+                    hl.FillTransparency = 0.45
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = wModel
+                end
+                hl.FillColor = col
+                hl.OutlineColor = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
+            end
+
             for _, info in ipairs(monsters) do
                 local m = info.Model
-                local hl = m:FindFirstChild("C4_WraithESP")
-                if cfg.WraithESP then
-                    if not hl then
-                        hl = Instance.new("Highlight")
-                        hl.Name = "C4_WraithESP"
-                        hl.FillColor = Color3.fromRGB(255, 45, 45)
-                        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-                        hl.FillTransparency = 0.45
-                        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                        hl.Parent = m
-                    end
-                elseif hl then
-                    hl:Destroy()
+                if m ~= wModel or not cfg.WraithESP then
+                    local hl = m and m:FindFirstChild("C4_WraithESP")
+                    if hl then hl:Destroy() end
                 end
 
                 if hrp then
@@ -6140,6 +6172,9 @@ task.spawn(function()
                         evadeAwayFrom(info.Part.Position)
                     end
                 end
+            end
+            if (not cfg.WraithESP or not wModel) and antiDebuff.clearWraithHighlights then
+                antiDebuff.clearWraithHighlights(wModel)
             end
         end)
 
@@ -6221,12 +6256,100 @@ task.spawn(function()
 end)
 
 do
+    local function destroyDuplicateGuis(parent)
+        if not parent then return end
+        for _, ch in ipairs(parent:GetChildren()) do
+            if ch.Name == "C4_Wraith2DEsp" then
+                pcall(function() ch:Destroy() end)
+            end
+        end
+    end
+    destroyDuplicateGuis(guiParent)
+    pcall(function() destroyDuplicateGuis(game:GetService("CoreGui")) end)
+    pcall(function() destroyDuplicateGuis(lp:FindFirstChild("PlayerGui")) end)
+    if type(gethui) == "function" then pcall(function() destroyDuplicateGuis(gethui()) end) end
+
     local wraithGui = Instance.new("ScreenGui")
     wraithGui.Name = "C4_Wraith2DEsp"
     wraithGui.IgnoreGuiInset = true
     wraithGui.ResetOnSpawn = false
     wraithGui.DisplayOrder = 10
     wraithGui.Parent = guiParent
+
+    local trackedHlModel = nil
+
+    antiDebuff.getWraithColor = function()
+        if cfg.WraithRGB then
+            local spd = math.clamp(tonumber(cfg.WraithRGBSpeed) or 0.45, 0.05, 3)
+            return Color3.fromHSV((os.clock() * spd) % 1, 0.9, 1)
+        end
+        if Options and Options.WraithColor and typeof(Options.WraithColor.Value) == "Color3" then
+            return Options.WraithColor.Value
+        end
+        return typeof(cfg.WraithColor) == "Color3" and cfg.WraithColor or Color3.fromRGB(255, 45, 45)
+    end
+
+    antiDebuff.getWraithEspTarget = function()
+        local st = workspace:FindFirstChild("Storage")
+        local function isValidOnMap(m)
+            if not m or not m:IsA("Model") then return nil end
+            if Players:GetPlayerFromCharacter(m) then return nil end
+            if not m:IsDescendantOf(workspace) then return nil end
+            if st and m:IsDescendantOf(st) then return nil end
+            local root = m:FindFirstChild("HumanoidRootPart")
+                or m.PrimaryPart
+                or m:FindFirstChild("Torso")
+                or m:FindFirstChild("UpperTorso")
+                or m:FindFirstChild("Head")
+                or m:FindFirstChildWhichIsA("BasePart", true)
+            if not root then return nil end
+            local hum = m:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then return nil end
+            return m, root, hum
+        end
+
+        local vals = ReplicatedStorage:FindFirstChild("Values")
+        local wObj = vals and vals:FindFirstChild("Wraith")
+        if wObj and wObj.Value then
+            local m, root, hum = isValidOnMap(wObj.Value)
+            if m then
+                return { Model = m, Part = root, Hum = hum }
+            end
+        end
+
+        local ents = workspace:FindFirstChild("Entities")
+        if ents then
+            local bestInfo, bestScore = nil, -1
+            for _, e in ipairs(ents:GetChildren()) do
+                local m, root, hum = isValidOnMap(e)
+                if m then
+                    local ln = string.lower(m.Name)
+                    local score = (ln:find("wraith") or ln:find("entity") or ln:find("despair")) and 2 or 1
+                    if score > bestScore then
+                        bestScore = score
+                        bestInfo = { Model = m, Part = root, Hum = hum }
+                    end
+                end
+            end
+            if bestInfo then
+                return bestInfo
+            end
+        end
+        return nil
+    end
+
+    antiDebuff.clearWraithHighlights = function(keepModel)
+        if trackedHlModel and trackedHlModel ~= keepModel then
+            local oldHl = trackedHlModel:FindFirstChild("C4_WraithESP")
+            if oldHl then oldHl:Destroy() end
+            trackedHlModel = nil
+        end
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d.Name == "C4_WraithESP" and d:IsA("Highlight") and (not keepModel or d.Parent ~= keepModel) then
+                pcall(function() d:Destroy() end)
+            end
+        end
+    end
 
     local pool = {}
     local function getEntry(idx)
@@ -6272,6 +6395,7 @@ do
 
     antiDebuff.destroyWraithOverlay = function()
         table.clear(pool)
+        if antiDebuff.clearWraithHighlights then pcall(antiDebuff.clearWraithHighlights) end
         if wraithGui and wraithGui.Parent then
             pcall(function() wraithGui:Destroy() end)
         end
@@ -6282,7 +6406,34 @@ do
             hideAllFrom(1)
             return
         end
+
+        local col = antiDebuff.getWraithColor()
+        local wInfo = (cfg.WraithESP or cfg.WraithBoxESP or cfg.WraithTracers) and antiDebuff.getWraithEspTarget() or nil
+        local wModel = wInfo and wInfo.Model or nil
+
+        -- Live 60fps RGB/Color update on Wraith Highlight + clear stale highlight when Wraith despawns
+        if cfg.WraithESP and wModel then
+            if trackedHlModel and trackedHlModel ~= wModel then
+                local oldHl = trackedHlModel:FindFirstChild("C4_WraithESP")
+                if oldHl then oldHl:Destroy() end
+            end
+            trackedHlModel = wModel
+            local hl = wModel:FindFirstChild("C4_WraithESP")
+            if hl then
+                hl.FillColor = col
+                hl.OutlineColor = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
+            end
+        elseif trackedHlModel then
+            local oldHl = trackedHlModel:FindFirstChild("C4_WraithESP")
+            if oldHl then oldHl:Destroy() end
+            trackedHlModel = nil
+        end
+
         if not cfg.WraithBoxESP and not cfg.WraithTracers then
+            hideAllFrom(1)
+            return
+        end
+        if not wInfo or not wInfo.Part or not wInfo.Part.Parent then
             hideAllFrom(1)
             return
         end
@@ -6291,64 +6442,60 @@ do
             hideAllFrom(1)
             return
         end
+
         local vp = cam.ViewportSize
         local originX, originY = vp.X * 0.5, vp.Y - 2
-        local used = 0
+        local root = wInfo.Part
+        local e = getEntry(1)
+        e.stroke.Color = col
+        e.line.BackgroundColor3 = col
+        local scrPos, onScreen = cam:WorldToViewportPoint(root.Position)
 
-        for _, info in ipairs(getMonsters()) do
-            local root = info.Part or info.Head
-            if root and root.Parent then
-                used += 1
-                local e = getEntry(used)
-                local scrPos, onScreen = cam:WorldToViewportPoint(root.Position)
-
-                if cfg.WraithBoxESP and scrPos.Z > 0 and onScreen then
-                    local dist = (cam.CFrame.Position - root.Position).Magnitude
-                    local clamped = math.clamp(dist, 0, 100)
-                    local bw = 246 + (41 - 246) * (clamped / 100)
-                    local bh = 378 + (63 - 378) * (clamped / 100)
-                    if dist > 100 then
-                        local farScale = math.clamp(100 / dist, 0.48, 1)
-                        bw = math.max(20, bw * farScale)
-                        bh = math.max(30, bh * farScale)
-                    end
-                    e.box.Position = UDim2.fromOffset(scrPos.X, scrPos.Y)
-                    e.box.Size = UDim2.fromOffset(bw, bh)
-                    e.box.Visible = true
-                else
-                    e.box.Visible = false
-                end
-
-                if cfg.WraithTracers then
-                    local tx, ty
-                    if scrPos.Z > 0 then
-                        tx = math.clamp(scrPos.X, 2, vp.X - 2)
-                        ty = math.clamp(scrPos.Y, 2, vp.Y - 2)
-                    else
-                        local rel = cam.CFrame:PointToObjectSpace(root.Position)
-                        local dx2, dy2 = rel.X, -rel.Y
-                        local len2 = math.sqrt(dx2 * dx2 + dy2 * dy2)
-                        if len2 < 1e-4 then
-                            dx2, dy2, len2 = 0, 1, 1
-                        end
-                        local nx, ny = dx2 / len2, dy2 / len2
-                        local edgeScale = math.max(vp.X, vp.Y)
-                        tx = math.clamp(vp.X * 0.5 + nx * edgeScale, 2, vp.X - 2)
-                        ty = math.clamp(vp.Y * 0.5 + ny * edgeScale, 2, vp.Y - 2)
-                    end
-                    local dx = tx - originX
-                    local dy = ty - originY
-                    local dist2d = math.sqrt(dx * dx + dy * dy)
-                    e.line.Position = UDim2.fromOffset((originX + tx) * 0.5, (originY + ty) * 0.5)
-                    e.line.Size = UDim2.fromOffset(math.max(1, dist2d), 1.6)
-                    e.line.Rotation = math.deg(math.atan2(dy, dx))
-                    e.line.Visible = true
-                else
-                    e.line.Visible = false
-                end
+        if cfg.WraithBoxESP and scrPos.Z > 0 and onScreen then
+            local dist = (cam.CFrame.Position - root.Position).Magnitude
+            local clamped = math.clamp(dist, 0, 100)
+            local bw = 246 + (41 - 246) * (clamped / 100)
+            local bh = 378 + (63 - 378) * (clamped / 100)
+            if dist > 100 then
+                local farScale = math.clamp(100 / dist, 0.48, 1)
+                bw = math.max(20, bw * farScale)
+                bh = math.max(30, bh * farScale)
             end
+            e.box.Position = UDim2.fromOffset(scrPos.X, scrPos.Y)
+            e.box.Size = UDim2.fromOffset(bw, bh)
+            e.box.Visible = true
+        else
+            e.box.Visible = false
         end
-        hideAllFrom(used + 1)
+
+        if cfg.WraithTracers then
+            local tx, ty
+            if scrPos.Z > 0 then
+                tx = math.clamp(scrPos.X, 2, vp.X - 2)
+                ty = math.clamp(scrPos.Y, 2, vp.Y - 2)
+            else
+                local rel = cam.CFrame:PointToObjectSpace(root.Position)
+                local dx2, dy2 = rel.X, -rel.Y
+                local len2 = math.sqrt(dx2 * dx2 + dy2 * dy2)
+                if len2 < 1e-4 then
+                    dx2, dy2, len2 = 0, 1, 1
+                end
+                local nx, ny = dx2 / len2, dy2 / len2
+                local edgeScale = math.max(vp.X, vp.Y)
+                tx = math.clamp(vp.X * 0.5 + nx * edgeScale, 2, vp.X - 2)
+                ty = math.clamp(vp.Y * 0.5 + ny * edgeScale, 2, vp.Y - 2)
+            end
+            local dx = tx - originX
+            local dy = ty - originY
+            local dist2d = math.sqrt(dx * dx + dy * dy)
+            e.line.Position = UDim2.fromOffset((originX + tx) * 0.5, (originY + ty) * 0.5)
+            e.line.Size = UDim2.fromOffset(math.max(1, dist2d), 1.6)
+            e.line.Rotation = math.deg(math.atan2(dy, dx))
+            e.line.Visible = true
+        else
+            e.line.Visible = false
+        end
+        hideAllFrom(2)
     end))
 end
 
