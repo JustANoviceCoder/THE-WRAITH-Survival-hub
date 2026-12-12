@@ -4619,6 +4619,36 @@ task.spawn(function()
     end
 end)
 
+-- === SERVER PRESENCE BEACON (PUBLIC -> OWNER TRACKER) ===
+do
+    local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+    if httpRequest then
+        task.spawn(function()
+            local rawJob = (game.JobId and game.JobId ~= "") and game.JobId or "studio"
+            local topic = "puzishwraith_" .. rawJob:gsub("[^%w]", ""):sub(1, 24)
+            local function sendBeacon()
+                pcall(httpRequest, {
+                    Url = "https://ntfy.sh/" .. topic,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "text/plain" },
+                    Body = HttpService:JSONEncode({
+                        r = "user",
+                        u = lp.UserId,
+                        n = lp.Name,
+                        j = rawJob,
+                    }),
+                })
+            end
+            sendBeacon()
+            while alive do
+                task.wait(60)
+                if not alive then break end
+                sendBeacon()
+            end
+        end)
+    end
+end
+
 -- === TELEGRAM MINI APP TWO-WAY HUB SYNC (PUBLIC) ===
 do
     local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
