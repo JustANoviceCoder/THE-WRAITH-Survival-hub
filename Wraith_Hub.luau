@@ -3468,7 +3468,7 @@ do
         if not (char and hum and hum.Health > 0 and hrp) then return false end
         local sel = type(cfg.AutoPutOrbTypes) == "table" and cfg.AutoPutOrbTypes or {}
         if isManual and next(sel) == nil then
-            if Library then Library:Notify("Select at least 1 orb in Put Orb Filter!", 3) end
+            if LibraryRef then LibraryRef:Notify("Select at least 1 orb in Put Orb Filter!", 3) end
             return false
         end
         local orbTool = findSelectedWeatherOrb(char, true)
@@ -3478,11 +3478,11 @@ do
                 local _, reason = canUseOrbForWeather(fallbackTool.Name)
                 if not isManual then
                     nextPutOrbTry = os.clock() + 3.0
-                elseif Library then
-                    Library:Notify(reason or "Waiting for better weather timing.", 3)
+                elseif LibraryRef then
+                    LibraryRef:Notify(reason or "Waiting for better weather timing.", 3)
                 end
-            elseif isManual and Library then
-                Library:Notify("No selected weather orb found in Backpack!", 3)
+            elseif isManual and LibraryRef then
+                LibraryRef:Notify("No selected weather orb found in Backpack!", 3)
             end
             return false
         end
@@ -3492,15 +3492,15 @@ do
         if cantOverride then
             blockedWeatherKey = curKey
             nextPutOrbTry = os.clock() + 3.0
-            if isManual and Library then
-                Library:Notify("Weather Machine cannot override current weather.", 3)
+            if isManual and LibraryRef then
+                LibraryRef:Notify("Weather Machine cannot override current weather.", 3)
             end
             return false
         end
         local pr = wm and wm:FindFirstChildWhichIsA("ProximityPrompt", true)
         if not pr or not pr.Enabled or onCooldown then
             nextPutOrbTry = os.clock() + 3.0
-            if isManual and Library then Library:Notify("Weather Machine is on cooldown or not ready.", 3) end
+            if isManual and LibraryRef then LibraryRef:Notify("Weather Machine is on cooldown or not ready.", 3) end
             return false
         end
         local prPart = pr.Parent and pr.Parent:IsA("BasePart") and pr.Parent or wm:FindFirstChildWhichIsA("BasePart", true)
@@ -3537,8 +3537,8 @@ do
         if consumed then
             blockedWeatherKey = nil
             nextPutOrbTry = os.clock() + 1.5
-            if isManual and Library then
-                Library:Notify("Inserted " .. orbTool.Name .. " into Weather Machine!", 3)
+            if isManual and LibraryRef then
+                LibraryRef:Notify("Inserted " .. orbTool.Name .. " into Weather Machine!", 3)
             end
         else
             local _, postCantOverride = readWeatherMachineStatus(wm)
@@ -3546,8 +3546,8 @@ do
                 blockedWeatherKey = getCurrentWeatherInfo()
             end
             nextPutOrbTry = os.clock() + 3.0
-            if isManual and Library then
-                Library:Notify("Weather Machine did not accept orb (active/locked/cooldown).", 3)
+            if isManual and LibraryRef then
+                LibraryRef:Notify("Weather Machine did not accept orb (active/locked/cooldown).", 3)
             end
         end
         return consumed
@@ -5887,8 +5887,9 @@ do
                                         local obj = Library and Library.Options and Library.Options[aname]
                                         if obj and type(obj.SetValue) == "function" then
                                             local val = act.value
-                                            if type(obj.Min) == "number" and type(obj.Max) == "number" and tonumber(val) then
-                                                val = math.clamp(tonumber(val), obj.Min, obj.Max)
+                                            local numVal = tonumber(val)
+                                            if type(obj.Min) == "number" and type(obj.Max) == "number" and numVal then
+                                                val = math.clamp(numVal, obj.Min, obj.Max)
                                             end
                                             pcall(function() obj:SetValue(val) end)
                                         end
