@@ -3899,10 +3899,19 @@ do
     end
 end
 
+local hubIconUrl = uiRepo .. "ui/hub_icon.jpg"
+local hubIconResolved = "ph:ghost"
+pcall(function()
+    if Library.GetCustomIcon and Library:GetCustomIcon(hubIconUrl) then
+        hubIconResolved = hubIconUrl
+    end
+end)
+
 local Window = Library:CreateWindow({
     Title = "Puzish Hub",
     Footer = "v8.4 | Wraith: Survival",
-    Icon = "ph:ghost",
+    Icon = hubIconResolved,
+    IconSize = UDim2.fromOffset(36, 36),
     CornerRadius = 8,
     Font = Enum.Font.GothamMedium,
     SidebarCompacted = false,
@@ -3989,7 +3998,7 @@ do
     pcall(function()
         if Tabs.Home.SetHeader then
             Tabs.Home:SetHeader({
-                Icon = "ph:ghost",
+                Icon = hubIconResolved,
                 Title = "Puzish Hub",
                 Subtitle = "THE WRAITH: SURVIVAL | v8.4",
                 Name = lp.DisplayName or lp.Name,
