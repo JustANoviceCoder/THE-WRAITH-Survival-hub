@@ -14,14 +14,14 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 
 ## Features
 
-### Survival
+### Survival & ESP
 - **Godmode** (damage block, entity look check bypass, auto-parry/block)
 - **Inf Stamina** & **Inf NV Batteries**
 - **NV Upgrade (1000m)** & **Lantern / Darkeye+**
 - **No Cooldowns**, **Anti-Debuffs**, **Rad Barrier**
 - **Instant Prompts / Vest / Heal / Vitamins**, **Auto Adrenaline**
 - **Hazard Alerts**, **SR / PSR / GSR HUD**
-- **ESP:** Wraith ESP, Wraith Box ESP (red tracker rect), Wraith Tracers, TP Warning ESP, Player ESP, Orb ESP
+- **Dedicated ESP Tab:** Wraith, TP Warning, Player, Scrap, Gift (Rarity Colors) & Orb ESP with custom ColorPickers, 2D Box ESP, Tracers, Rainbow RGB & shared ESP RGB Speed
 - **Teleports:** Fruit Plate, Weather Machine, Shop, Mythic, Hide, Cave, Spawn, Buildings
 
 ### Combat
@@ -32,8 +32,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/JustANoviceCoder/THE-
 - **Melee KillAura** (Hitbox Touch & Range modes, 0-750 Hits/s with built-in Anti-Ping, Auto-Equip, Multi-Melee Swap), **Fast Melee**, **Auto-Evade Wraith**
 
 ### Scraps & Move
-- **Scrap ESP**, **Gift ESP** (Common / Uncommon / Rare / Exotic), **Free Keen Eye**
-- **Auto Scraps** (rad-zone safe), **Auto Loot Gifts**, **Collect All Scraps**
+- **Auto Scrap** (rad-zone safe) + **Scrap Filter** multi-select (all scraps including `Wet Scrap`, `Windy Scrap`, `Lightning Scrap` & weather drops)
+- **Auto Orb** & **Smart Auto Put Orb** (`Orb of Wind` -> `Orb of the Sea`, including `Orb of the Sun` & `Orb of Aurora`, automatically waits during `50%+` or equal/higher luck weather)
+- **Auto Loot Nearby**, **Free Keen Eye**, **Auto Skip Day**, **Smart Loot Priority**, **Skip Low Scraps**
 - **Fly**, **Noclip**, **Infinite Jump**, **ClickTP (Ctrl+LMB)**, **WalkSpeed**, **JumpPower**
 
 ### Misc, Observe & Telegram Bot

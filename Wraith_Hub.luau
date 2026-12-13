@@ -188,12 +188,46 @@ local cfg = {
     WraithColor = Color3.fromRGB(255, 45, 45),
     TPWarningESP = false,
     PlayerESP = false,
+    PlayerBoxESP = false,
+    PlayerTracers = false,
+    PlayerRGB = false,
+    PlayerColor = Color3.fromRGB(80, 200, 255),
     ScrapESP = false,
+    ScrapBoxESP = false,
+    ScrapTracers = false,
+    ScrapRGB = false,
+    ScrapColor = Color3.fromRGB(255, 210, 65),
     GiftESP = false,
+    GiftBoxESP = false,
+    GiftTracers = false,
+    GiftRGB = false,
+    GiftRarityColor = true,
+    GiftColor = Color3.fromRGB(255, 75, 225),
     OrbESP = false,
+    OrbBoxESP = false,
+    OrbTracers = false,
+    OrbRGB = false,
+    OrbColor = Color3.fromRGB(0, 235, 255),
     KeenEyeUnlock = false,
-    -- Auto-Farm Scraps & Loot
+    -- Auto-Farm Scraps & Orbs
     AutoScraps = false,
+    AutoScrapTypes = {
+        ["Rusty Scrap"] = true,
+        ["Wet Scrap"] = true,
+        ["Metal Scrap"] = true,
+        ["Golden Scrap"] = true,
+        ["Diamond Scrap"] = true,
+        ["Depressed Scrap"] = true,
+        ["Emerald Scrap"] = true,
+        ["Windy Scrap"] = true,
+        ["Lightning Scrap"] = true,
+        ["Godly Scrap"] = true,
+        ["Cursed Scrap"] = true,
+        ["Other / Weather Scraps"] = true,
+    },
+    AutoOrb = false,
+    AutoPutOrb = false,
+    AutoPutOrbTypes = { ["Orb of Wind"] = true },
     AutoLoot = false,
     AutoLootItems = false,
     AntiLootAnchor = false,
@@ -2890,6 +2924,133 @@ local function getScrapsFolder()
     return mp and mp:FindFirstChild("Scraps")
 end
 
+antiDebuff.WEATHER_ORB_LIST = {
+    "Orb of Wind",
+    "Orb of Rain",
+    "Orb of Thunder",
+    "Orb of Shadow",
+    "Orb of Dreams",
+    "Orb of the Sun",
+    "Orb of Aurora",
+    "Orb of the Sea",
+}
+antiDebuff.SCRAP_FILTER_LIST = {
+    "Rusty Scrap",
+    "Wet Scrap",
+    "Metal Scrap",
+    "Golden Scrap",
+    "Diamond Scrap",
+    "Depressed Scrap",
+    "Emerald Scrap",
+    "Windy Scrap",
+    "Lightning Scrap",
+    "Godly Scrap",
+    "Cursed Scrap",
+    "Other / Weather Scraps",
+}
+local orbCache = {}
+
+do
+    local function getOrbTargetRoot(inst)
+        if not inst or not inst.Parent then return nil end
+        if not inst:IsDescendantOf(workspace) then return nil end
+        if not (inst:IsA("Model") or inst:IsA("BasePart") or inst:IsA("Tool")) then return nil end
+
+        local p = inst.Parent
+        if p and (p:IsA("Model") or p:IsA("Tool")) and (string.find(string.lower(p.Name), "orb") or p:GetAttribute("id") == "weather_orb") then
+            inst = p
+        end
+
+        if not string.find(string.lower(inst.Name), "orb") and inst:GetAttribute("id") ~= "weather_orb" then return nil end
+        if CollectionService:HasTag(inst, "clientORB") or CollectionService:HasTag(inst, "VoidOrb") then return nil end
+
+        local wm = workspace:FindFirstChild("weather_machine")
+        if wm and (inst == wm or inst:IsDescendantOf(wm)) then return nil end
+        local vfx = workspace:FindFirstChild("VFX")
+        if vfx and (inst == vfx or inst:IsDescendantOf(vfx)) then return nil end
+        local ents = workspace:FindFirstChild("Entities")
+        if ents and (inst == ents or inst:IsDescendantOf(ents)) then return nil end
+
+        local anc = inst
+        while anc and anc ~= workspace do
+            if Players:GetPlayerFromCharacter(anc) then return nil end
+            anc = anc.Parent
+        end
+
+        if inst:IsA("Model") and not inst.PrimaryPart and not inst:FindFirstChildWhichIsA("BasePart", true) then
+            return nil
+        end
+        return inst
+    end
+
+    local function isOrbItem(item)
+        if not item or not item.Parent then return false end
+        return getOrbTargetRoot(item) == item
+    end
+
+    local function isGiftItem(item)
+        if not item or isOrbItem(item) then return false end
+        return CollectionService:HasTag(item, "LootObject") or string.find(string.lower(item.Name), "gift") ~= nil
+    end
+
+    local function isScrapItem(item)
+        if not item or isOrbItem(item) or isGiftItem(item) then return false end
+        if CollectionService:HasTag(item, "Scrap") then return true end
+        local folder = getScrapsFolder()
+        return folder ~= nil and item.Parent == folder and item:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil
+    end
+
+    local function classifyScrapFilterName(item)
+        if not item then return nil end
+        local nl = string.lower(tostring(item.Name or ""))
+        local attrId = string.lower(tostring(item:GetAttribute("id") or ""))
+        local attrType = string.lower(tostring(item:GetAttribute("Type") or item:GetAttribute("type") or ""))
+        local hay = nl .. " " .. attrId .. " " .. attrType
+        if string.find(hay, "fake", 1, true) then
+            return nil
+        elseif string.find(hay, "rusty", 1, true) then
+            return "Rusty Scrap"
+        elseif string.find(hay, "wet", 1, true) then
+            return "Wet Scrap"
+        elseif string.find(hay, "metal", 1, true) then
+            return "Metal Scrap"
+        elseif string.find(hay, "gold", 1, true) then
+            return "Golden Scrap"
+        elseif string.find(hay, "diamond", 1, true) then
+            return "Diamond Scrap"
+        elseif string.find(hay, "depress", 1, true) or string.find(hay, "somber", 1, true) then
+            return "Depressed Scrap"
+        elseif string.find(hay, "emerald", 1, true) then
+            return "Emerald Scrap"
+        elseif string.find(hay, "wind", 1, true) then
+            return "Windy Scrap"
+        elseif string.find(hay, "lightn", 1, true) or string.find(hay, "lighting", 1, true) or string.find(hay, "thunder", 1, true) then
+            return "Lightning Scrap"
+        elseif string.find(hay, "god", 1, true) then
+            return "Godly Scrap"
+        elseif string.find(hay, "curs", 1, true) then
+            return "Cursed Scrap"
+        end
+        return "Other / Weather Scraps"
+    end
+
+    local function isScrapAllowedByFilter(item)
+        if not isScrapItem(item) then return false end
+        local cat = classifyScrapFilterName(item)
+        if not cat then return false end
+        local sel = type(cfg.AutoScrapTypes) == "table" and cfg.AutoScrapTypes or nil
+        if not sel then return true end
+        return sel[cat] == true
+    end
+
+    antiDebuff.getOrbTargetRoot = getOrbTargetRoot
+    antiDebuff.isOrbItem = isOrbItem
+    antiDebuff.isGiftItem = isGiftItem
+    antiDebuff.isScrapItem = isScrapItem
+    antiDebuff.classifyScrapFilterName = classifyScrapFilterName
+    antiDebuff.isScrapAllowedByFilter = isScrapAllowedByFilter
+end
+
 local function getAllScrapAndLootItems()
     local list = {}
     local seen = {}
@@ -2905,7 +3066,7 @@ local function getAllScrapAndLootItems()
         return tonumber(inst:GetAttribute("bonus")) or 0
     end
     local function add(inst)
-        if inst and inst.Parent and not seen[inst] then
+        if inst and inst.Parent and not seen[inst] and not antiDebuff.isOrbItem(inst) then
             if cfg.SkipLowScraps then
                 local nl = string.lower(inst.Name)
                 local isLoot = CollectionService:HasTag(inst, "LootObject") or string.find(nl, "gift") ~= nil
@@ -2933,6 +3094,39 @@ local function getAllScrapAndLootItems()
         return ba > bb
     end)
     return list
+end
+
+antiDebuff.getFilteredItemsByKind = function(kind)
+    local out = {}
+    if kind == "orb" then
+        local seen = {}
+        local function addOrb(inst)
+            local root = antiDebuff.getOrbTargetRoot(inst)
+            if root and root.Parent and not seen[root] then
+                seen[root] = true
+                table.insert(out, root)
+            end
+        end
+        for orb, _ in pairs(orbCache) do addOrb(orb) end
+        local folder = getScrapsFolder()
+        if folder then
+            for _, c in ipairs(folder:GetChildren()) do
+                if antiDebuff.isOrbItem(c) then addOrb(c) end
+            end
+        end
+        table.sort(out, function(a, b)
+            local ca = tonumber(a:GetAttribute("chance")) or 1
+            local cb = tonumber(b:GetAttribute("chance")) or 1
+            return ca < cb
+        end)
+        return out
+    end
+    for _, item in ipairs(getAllScrapAndLootItems()) do
+        if kind == "scrap" and antiDebuff.isScrapAllowedByFilter(item) then
+            table.insert(out, item)
+        end
+    end
+    return out
 end
 
 local function lootObjectRemote(obj)
@@ -2984,11 +3178,20 @@ local function lootNearbyObjects()
     end
 end
 
-local function collectScrapOrGift(item, isManual)
+local function collectScrapOrGift(item, isManual, expectedKind)
     if not item or not item.Parent then return false end
-    if not isManual and not cfg.AutoScraps then return false end
     local char, _, hrp = getChar()
     if not char or not hrp then return false end
+
+    if expectedKind == "scrap" and not antiDebuff.isScrapAllowedByFilter(item) then
+        return false
+    end
+
+    local activeOk = isManual
+        or (expectedKind == "orb" and cfg.AutoOrb)
+        or (expectedKind == "scrap" and cfg.AutoScraps)
+        or (expectedKind == nil and (cfg.AutoScraps or cfg.AutoOrb))
+    if not activeOk then return false end
 
     for _, p in ipairs(char:GetChildren()) do
         if p:IsA("BasePart") and not p.CanTouch then
@@ -2999,8 +3202,9 @@ local function collectScrapOrGift(item, isManual)
     local tt = item:FindFirstChildWhichIsA("TouchTransmitter", true)
     local pr = item:FindFirstChildWhichIsA("ProximityPrompt", true)
     local touchPart = (tt and tt.Parent and tt.Parent:IsA("BasePart") and tt.Parent)
-        or (item:IsA("BasePart") and item)
         or item:FindFirstChild("Main")
+        or item:FindFirstChild("Handle")
+        or (item:IsA("BasePart") and item)
         or item:FindFirstChildWhichIsA("BasePart", true)
 
     if cfg.NoRadiation and touchPart and getRadiationAreaInfo(touchPart.Position) then
@@ -3011,13 +3215,13 @@ local function collectScrapOrGift(item, isManual)
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.CFrame = touchPart.CFrame + Vector3.new(0, 1.5, 0)
         task.wait(0.08)
-        if not alive or (not isManual and not cfg.AutoScraps) then return false end
+        if not alive then return false end
         if firetouchinterest then
             pcall(firetouchinterest, hrp, touchPart, 0)
             task.wait(0.03)
             pcall(firetouchinterest, hrp, touchPart, 1)
         end
-        task.wait(0.08)
+        task.wait(antiDebuff.isOrbItem(item) and 0.14 or 0.08)
         return true
     end
 
@@ -3025,13 +3229,15 @@ local function collectScrapOrGift(item, isManual)
         if (touchPart.Position - hrp.Position).Magnitude > 14 then
             tpToPart(touchPart, 3)
             task.wait(0.1)
-            if not alive or (not isManual and not cfg.AutoScraps) then return false end
+            if not alive then return false end
         end
         firePrompt(pr)
         lootObjectRemote(item)
+        task.wait(0.06)
         return true
     elseif CollectionService:HasTag(item, "LootObject") then
         lootObjectRemote(item)
+        task.wait(0.06)
         return true
     end
     return false
@@ -3039,24 +3245,368 @@ end
 
 local isFarmingScraps = false
 local function farmAllScrapsOnce(isManual)
-    if isFarmingScraps then return end
-    isFarmingScraps = true
-    local _, _, hrp = getChar()
-    local savedCF = hrp and hrp.CFrame
-    for _, item in ipairs(getAllScrapAndLootItems()) do
-        if not alive or (not isManual and not cfg.AutoScraps) then break end
-        if item and item.Parent and (CollectionService:HasTag(item, "Scrap") or item:FindFirstChildWhichIsA("TouchTransmitter", true)) then
-            collectScrapOrGift(item, isManual)
+    if antiDebuff.farmItemsByKind then
+        antiDebuff.farmItemsByKind("scrap", isManual)
+    end
+end
+
+do
+    local nextPutOrbTry = 0
+    local blockedWeatherKey = nil
+
+    local WEATHER_CANON = {
+        [""] = "",
+        ["none"] = "",
+        ["clear"] = "",
+        ["sunny"] = "",
+        ["reset"] = "",
+        ["normal"] = "",
+        ["wind"] = "windy",
+        ["windy"] = "windy",
+        ["rain"] = "rain",
+        ["rainy"] = "rain",
+        ["lightning storm"] = "lightning storm",
+        ["thunderstorm"] = "lightning storm",
+        ["thunder"] = "lightning storm",
+        ["storm"] = "lightning storm",
+        ["fog"] = "fog",
+        ["foggy"] = "fog",
+        ["eclipse"] = "eclipse",
+        ["shadow"] = "eclipse",
+        ["dreamy"] = "dreamy",
+        ["dreams"] = "dreamy",
+        ["sun shower"] = "sun shower",
+        ["sunshower"] = "sun shower",
+        ["aurora borealis"] = "aurora borealis",
+        ["aurora"] = "aurora borealis",
+        ["monsoon"] = "monsoon",
+    }
+
+    local WEATHER_LUCK_PCT = {
+        [""] = 0,
+        ["windy"] = 0,
+        ["rain"] = 10,
+        ["lightning storm"] = 25,
+        ["fog"] = 50,
+        ["eclipse"] = 100,
+        ["dreamy"] = 250,
+        ["sun shower"] = 300,
+        ["aurora borealis"] = 1000,
+        ["monsoon"] = 1200,
+    }
+
+    local ORB_WEATHER_INFO = {
+        ["orb of wind"] = { key = "windy", name = "Windy", luck = 0 },
+        ["orb of rain"] = { key = "rain", name = "Rain", luck = 10 },
+        ["orb of thunder"] = { key = "lightning storm", name = "Lightning Storm", luck = 25 },
+        ["orb of shadow"] = { key = "eclipse", name = "Eclipse", luck = 100 },
+        ["orb of dreams"] = { key = "dreamy", name = "Dreamy", luck = 250 },
+        ["orb of the sun"] = { key = "sun shower", name = "Sun Shower", luck = 300 },
+        ["orb of aurora"] = { key = "aurora borealis", name = "Aurora Borealis", luck = 1000 },
+        ["orb of the sea"] = { key = "monsoon", name = "Monsoon", luck = 1200 },
+    }
+
+    local function normalizeWeatherKey(raw)
+        local s = string.lower((tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+        return WEATHER_CANON[s] or s
+    end
+
+    local function getCurrentWeatherInfo()
+        local raw = tostring(workspace:GetAttribute("Weather") or "")
+        local key = normalizeWeatherKey(raw)
+        local luck = WEATHER_LUCK_PCT[key]
+        if luck == nil then
+            if key == "" then
+                luck = 0
+            else
+                local sv = tonumber(workspace:GetAttribute("serverLuck")) or 1
+                luck = math.max(50, math.floor((sv - 1) * 100 + 0.5))
+            end
+        end
+        return key, luck, (raw ~= "" and raw or "Sunny")
+    end
+
+    local function readWeatherMachineStatus(wm)
+        local text = ""
+        if wm then
+            local scr = wm:FindFirstChild("Screen")
+            local inner = scr and scr:FindFirstChild("screen")
+            local lbl = inner and inner:FindFirstChild("text")
+            if lbl and lbl:IsA("TextLabel") then
+                text = tostring(lbl.Text or "")
+            else
+                local anyLbl = wm:FindFirstChildWhichIsA("TextLabel", true)
+                if anyLbl then
+                    text = tostring(anyLbl.Text or "")
+                end
+            end
+        end
+        local low = string.lower(text)
+        local cantOverride = string.find(low, "cant override", 1, true) ~= nil
+            or string.find(low, "cannot override", 1, true) ~= nil
+        local onCooldown = string.find(low, "cooldown", 1, true) ~= nil
+            or string.find(low, "remaining", 1, true) ~= nil
+        return text, cantOverride, onCooldown
+    end
+
+    local function canUseOrbForWeather(orbName)
+        local info = ORB_WEATHER_INFO[string.lower(tostring(orbName or ""))]
+        local curKey, curLuck, rawLabel = getCurrentWeatherInfo()
+        if curLuck >= 50 then
+            return false, string.format("Waiting: %s (+%d%% luck) cannot be overridden", rawLabel, curLuck)
+        end
+        if blockedWeatherKey and blockedWeatherKey == curKey then
+            return false, string.format("Waiting for %s to finish", rawLabel)
+        end
+        if not info then
+            return true, nil
+        end
+        if curKey == info.key then
+            return false, string.format("Already %s", info.name)
+        end
+        if info.luck == 0 then
+            if curLuck == 0 and curKey == "" then
+                return true, nil
+            end
+            return false, string.format("Waiting: %s active (%d%% luck)", rawLabel, curLuck)
+        end
+        if info.luck <= curLuck then
+            return false, string.format("Waiting: %s (+%d%%) >= %s (+%d%%)", rawLabel, curLuck, info.name, info.luck)
+        end
+        return true, nil
+    end
+
+    table.insert(conns, workspace:GetAttributeChangedSignal("Weather"):Connect(function()
+        blockedWeatherKey = nil
+        nextPutOrbTry = 0
+    end))
+
+    local function restoreFarmCFrame(savedCF)
+        if savedCF then
+            local _, _, newHrp = getChar()
+            if newHrp then
+                newHrp.AssemblyLinearVelocity = Vector3.zero
+                newHrp.CFrame = savedCF
+            end
         end
     end
-    if savedCF then
-        local _, _, newHrp = getChar()
-        if newHrp then
-            newHrp.AssemblyLinearVelocity = Vector3.zero
-            newHrp.CFrame = savedCF
+
+    local function farmItemsByKind(kind, isManual)
+        if isFarmingScraps then return end
+        isFarmingScraps = true
+        local _, _, hrp = getChar()
+        local savedCF = hrp and hrp.CFrame
+        for _, item in ipairs(antiDebuff.getFilteredItemsByKind(kind)) do
+            if not alive then break end
+            if not isManual then
+                local keepGoing = (kind == "scrap" and cfg.AutoScraps)
+                    or (kind == "orb" and cfg.AutoOrb)
+                if not keepGoing then break end
+            end
+            if item and item.Parent then
+                collectScrapOrGift(item, isManual, kind)
+            end
         end
+        restoreFarmCFrame(savedCF)
+        isFarmingScraps = false
     end
-    isFarmingScraps = false
+    antiDebuff.farmItemsByKind = farmItemsByKind
+
+    local function findSelectedWeatherOrb(char, checkWeather)
+        local bp = lp:FindFirstChild("Backpack")
+        local sel = type(cfg.AutoPutOrbTypes) == "table" and cfg.AutoPutOrbTypes or {}
+        local selLower = {}
+        for k, on in pairs(sel) do
+            if on then
+                selLower[string.lower(tostring(k))] = true
+            end
+        end
+        local function findInContainerByLower(container, targetLower)
+            if not container then return nil end
+            for _, t in ipairs(container:GetChildren()) do
+                if t:IsA("Tool") and string.lower(t.Name) == targetLower then
+                    return t
+                end
+            end
+            return nil
+        end
+        for _, orbName in ipairs(antiDebuff.WEATHER_ORB_LIST) do
+            local orbLow = string.lower(orbName)
+            if sel[orbName] or selLower[orbLow] then
+                if not checkWeather or canUseOrbForWeather(orbName) then
+                    local eq = findInContainerByLower(char, orbLow)
+                    if eq then return eq end
+                    local inBp = findInContainerByLower(bp, orbLow)
+                    if inBp then return inBp end
+                end
+            end
+        end
+        for _, container in ipairs({ char, bp }) do
+            if container then
+                for _, t in ipairs(container:GetChildren()) do
+                    if t:IsA("Tool") and (sel[t.Name] or selLower[string.lower(t.Name)]) then
+                        if not checkWeather or canUseOrbForWeather(t.Name) then
+                            return t
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function putSelectedOrbInternal(isManual, skipLock)
+        if not alive then return false end
+        if not skipLock and isFarmingScraps then return false end
+        local char, hum, hrp = getChar()
+        if not (char and hum and hum.Health > 0 and hrp) then return false end
+        local sel = type(cfg.AutoPutOrbTypes) == "table" and cfg.AutoPutOrbTypes or {}
+        if isManual and next(sel) == nil then
+            if Library then Library:Notify("Select at least 1 orb in Put Orb Filter!", 3) end
+            return false
+        end
+        local orbTool = findSelectedWeatherOrb(char, true)
+        if not orbTool then
+            local fallbackTool = findSelectedWeatherOrb(char, false)
+            if fallbackTool then
+                local _, reason = canUseOrbForWeather(fallbackTool.Name)
+                if not isManual then
+                    nextPutOrbTry = os.clock() + 3.0
+                elseif Library then
+                    Library:Notify(reason or "Waiting for better weather timing.", 3)
+                end
+            elseif isManual and Library then
+                Library:Notify("No selected weather orb found in Backpack!", 3)
+            end
+            return false
+        end
+        local wm = workspace:FindFirstChild("weather_machine")
+        local _, cantOverride, onCooldown = readWeatherMachineStatus(wm)
+        local curKey = getCurrentWeatherInfo()
+        if cantOverride then
+            blockedWeatherKey = curKey
+            nextPutOrbTry = os.clock() + 3.0
+            if isManual and Library then
+                Library:Notify("Weather Machine cannot override current weather.", 3)
+            end
+            return false
+        end
+        local pr = wm and wm:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if not pr or not pr.Enabled or onCooldown then
+            nextPutOrbTry = os.clock() + 3.0
+            if isManual and Library then Library:Notify("Weather Machine is on cooldown or not ready.", 3) end
+            return false
+        end
+        local prPart = pr.Parent and pr.Parent:IsA("BasePart") and pr.Parent or wm:FindFirstChildWhichIsA("BasePart", true)
+        if not prPart then return false end
+
+        local ownLock = not skipLock
+        if ownLock then isFarmingScraps = true end
+        local savedCF = hrp.CFrame
+        local consumed = false
+        pcall(function()
+            tpToPart(prPart, 3.5)
+            task.wait(0.1)
+            if not alive or not hum or hum.Health <= 0 then return end
+            if orbTool.Parent ~= char then
+                hum:EquipTool(orbTool)
+                local eqWait = os.clock() + 0.3
+                while alive and orbTool.Parent ~= char and os.clock() < eqWait do
+                    task.wait(0.03)
+                end
+            end
+            if orbTool.Parent == char and pr.Enabled then
+                firePrompt(pr)
+                task.wait(0.25)
+                local bp = lp:FindFirstChild("Backpack")
+                consumed = (not orbTool.Parent) or (orbTool.Parent ~= char and orbTool.Parent ~= bp)
+                if not consumed and hum then
+                    pcall(function() hum:UnequipTools() end)
+                end
+            end
+        end)
+        restoreFarmCFrame(savedCF)
+        if ownLock then isFarmingScraps = false end
+
+        if consumed then
+            blockedWeatherKey = nil
+            nextPutOrbTry = os.clock() + 1.5
+            if isManual and Library then
+                Library:Notify("Inserted " .. orbTool.Name .. " into Weather Machine!", 3)
+            end
+        else
+            local _, postCantOverride = readWeatherMachineStatus(wm)
+            if postCantOverride then
+                blockedWeatherKey = getCurrentWeatherInfo()
+            end
+            nextPutOrbTry = os.clock() + 3.0
+            if isManual and Library then
+                Library:Notify("Weather Machine did not accept orb (active/locked/cooldown).", 3)
+            end
+        end
+        return consumed
+    end
+
+    antiDebuff.canUseOrbForWeather = canUseOrbForWeather
+    antiDebuff.getWeatherMachineState = function()
+        local curKey, curLuck, rawLabel = getCurrentWeatherInfo()
+        local wm = workspace:FindFirstChild("weather_machine")
+        local scrText, cantOv, onCd = readWeatherMachineStatus(wm)
+        return {
+            key = curKey,
+            luck = curLuck,
+            label = rawLabel,
+            blockedKey = blockedWeatherKey,
+            screenText = scrText,
+            cantOverride = cantOv,
+            onCooldown = onCd,
+        }
+    end
+    antiDebuff.farmAllOrbsOnce = function(isManual)
+        farmItemsByKind("orb", isManual)
+    end
+    antiDebuff.putSelectedOrbOnce = function(isManual)
+        return putSelectedOrbInternal(isManual, false)
+    end
+    antiDebuff.runAutoFarmCycle = function()
+        if isFarmingScraps or not alive then return end
+        if not (cfg.AutoOrb or cfg.AutoScraps or (cfg.AutoPutOrb and os.clock() >= nextPutOrbTry)) then
+            return
+        end
+        isFarmingScraps = true
+        local _, _, hrp = getChar()
+        local savedCF = hrp and hrp.CFrame
+        local didTp = false
+
+        pcall(function()
+            if cfg.AutoOrb then
+                for _, item in ipairs(antiDebuff.getFilteredItemsByKind("orb")) do
+                    if not alive or not cfg.AutoOrb then break end
+                    if item and item.Parent and collectScrapOrGift(item, false, "orb") then
+                        didTp = true
+                    end
+                end
+            end
+            if cfg.AutoScraps then
+                for _, item in ipairs(antiDebuff.getFilteredItemsByKind("scrap")) do
+                    if not alive or not cfg.AutoScraps then break end
+                    if item and item.Parent and collectScrapOrGift(item, false, "scrap") then
+                        didTp = true
+                    end
+                end
+            end
+            if cfg.AutoPutOrb and alive and os.clock() >= nextPutOrbTry then
+                if putSelectedOrbInternal(false, true) then
+                    didTp = true
+                end
+            end
+        end)
+
+        if didTp then
+            restoreFarmCFrame(savedCF)
+        end
+        isFarmingScraps = false
+    end
 end
 
 for _, obj in ipairs(workspace:GetDescendants()) do
@@ -3343,7 +3893,7 @@ end
 
 local Window = Library:CreateWindow({
     Title = "Puzish Hub",
-    Footer = "v8.0 | Wraith: Survival",
+    Footer = "v8.4 | Wraith: Survival",
     Icon = "ph:ghost",
     CornerRadius = 8,
     Font = Enum.Font.GothamMedium,
@@ -3372,7 +3922,7 @@ do
         pcall(function()
             Window:SetFooterCycle({
                 "Puzish Hub | Wraith: Survival",
-                "v8.0 | Built-in KillAura Anti-Ping",
+                "v8.4 | ESP Tab, Smart Put Orb & Scrap Filter",
                 "THE WRAITH: SURVIVAL | Keyless",
             })
         end)
@@ -3419,7 +3969,8 @@ end
 
 local Tabs = {
     Home     = Window:AddTab("Home", "ph:house", "Profile, executor & changelog"),
-    Survival = Window:AddTab("Survival", "ph:shield-check", "Defense, ESP & teleports"),
+    Survival = Window:AddTab("Survival", "ph:shield-check", "Defense, alerts & teleports"),
+    ESP      = Window:AddTab("ESP", "ph:eye", "Wraith, players, scraps, gifts & orbs ESP"),
     Combat   = Window:AddTab("Combat", "ph:sword", "Ranged, KillAura & evade"),
     Scraps   = Window:AddTab("Scraps & Move", "ph:package", "Scraps, shops & movement"),
     Misc     = Window:AddTab("Misc & UI", "ph:gear-six", "Visuals, effects, themes & config"),
@@ -3432,7 +3983,7 @@ do
             Tabs.Home:SetHeader({
                 Icon = "ph:ghost",
                 Title = "Puzish Hub",
-                Subtitle = "THE WRAITH: SURVIVAL | v8.0",
+                Subtitle = "THE WRAITH: SURVIVAL | v8.4",
                 Name = lp.DisplayName or lp.Name,
                 Greeting = true,
                 Clock = true,
@@ -3443,13 +3994,13 @@ do
     pcall(function()
         if Tabs.Home.UpdateWarningBox then
             local changelog = table.concat({
-                "<b>[v8.0] UI Overhaul, Box/Tracers ESP & Keybinds</b>",
-                '<font color="#017b40">[+]</font> Reworked Obsidian UI with smooth animations, Blur, Snowflakes &amp; Phosphor icons',
-                '<font color="#017b40">[+]</font> Added Home tab: live profile, executor badge, changelog &amp; server telemetry',
-                '<font color="#017b40">[+]</font> Added Wraith Box ESP (clean red NV-style rect) &amp; Wraith Tracers',
-                '<font color="#017b40">[+]</font> Added Keybinds for Melee KillAura, Panic Mode, Auto Assist &amp; Auto Kill Wraith',
-                '<font color="#0268ca">[*]</font> Integrated closed-loop Anti-Ping directly into KillAura (0.35s drain pause)',
-                '<font color="#ca2b37">[-]</font> Removed Wraith Hitbox+ &amp; separate Anti-Ping toggle',
+                "<b>[v8.4] Dedicated ESP Tab, Smart Put Orb &amp; Scrap Filter</b>",
+                '<font color="#017b40">[+]</font> Added dedicated ESP tab (ESP toggles &amp; colors left, Box/Tracers/RGB settings right)',
+                '<font color="#017b40">[+]</font> Added Scrap Filter multi-select (all scraps including Wet/Windy/Lightning &amp; weather)',
+                '<font color="#017b40">[+]</font> Added Orb of the Sun &amp; Orb of Aurora + smart luck/50%+ check in Auto Put Orb',
+                '<font color="#017b40">[+]</font> Full ESP ColorPickers, Box ESP, Tracers, Rainbow RGB &amp; shared RGB Speed slider',
+                '<font color="#0268ca">[*]</font> Improved Presence Beacon reliability &amp; separated Alerts/TP from Scraps',
+                '<font color="#ca2b37">[-]</font> Removed Auto Gift &amp; Collect All Gifts',
             }, "\n")
             Tabs.Home:UpdateWarningBox({ Visible = true, IsNormal = true, LockSize = true, Title = "Changelog", Text = changelog })
             if Tabs.Home.Container then
@@ -3665,33 +4216,9 @@ gbDef:AddToggle("AutoAdrenaline", { Text = "Auto Adrenaline", Tooltip = "Auto-us
 end
 
 do
-local gbSurvVis = Tabs.Survival:AddRightGroupbox("Alerts, ESP & TP", "ph:eye")
+local gbSurvVis = Tabs.Survival:AddRightGroupbox("Alerts & Teleports", "ph:compass")
 gbSurvVis:AddToggle("HazardAlerts", { Text = "Hazard Alerts", Tooltip = "Boss attack and hazard warnings", Default = cfg.HazardAlerts, Callback = function(v) cfg.HazardAlerts = v end })
 gbSurvVis:AddToggle("SpecialRoundHUD", { Text = "SR/PSR/GSR HUD", Tooltip = "Top HUD with mode, phase, timer, weather & pity", Default = cfg.SpecialRoundHUD, Callback = function(v) cfg.SpecialRoundHUD = v; readShopPityCounters(false) end })
-gbSurvVis:AddToggle("WraithESP", {
-    Text = "Wraith ESP",
-    Tooltip = "Highlights active Wraith through walls (only when on map)",
-    Default = cfg.WraithESP,
-    Callback = function(v)
-        cfg.WraithESP = v
-        if not v and antiDebuff.clearWraithHighlights then antiDebuff.clearWraithHighlights() end
-    end,
-}):AddColorPicker("WraithColor", {
-    Default = cfg.WraithColor,
-    Title = "Wraith ESP Color",
-    Callback = function(v)
-        if typeof(v) == "Color3" then
-            cfg.WraithColor = v
-        end
-    end,
-})
-gbSurvVis:AddToggle("WraithBoxESP", { Text = "Wraith Box ESP", Tooltip = "Clean 2D tracker rectangle on Wraith (only when on map)", Default = cfg.WraithBoxESP, Callback = function(v) cfg.WraithBoxESP = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
-gbSurvVis:AddToggle("WraithTracers", { Text = "Wraith Tracers", Tooltip = "Single tracer line from bottom-center screen to active Wraith", Default = cfg.WraithTracers, Callback = function(v) cfg.WraithTracers = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
-gbSurvVis:AddToggle("WraithRGB", { Text = "Wraith Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Wraith ESP, Box & Tracers", Default = cfg.WraithRGB, Callback = function(v) cfg.WraithRGB = v end })
-gbSurvVis:AddSlider("WraithRGBSpeed", { Text = "Wraith RGB Speed", Tooltip = "Rainbow color cycling speed", Default = cfg.WraithRGBSpeed, Min = 0.1, Max = 2.0, Rounding = 2, Callback = function(v) cfg.WraithRGBSpeed = v end })
-gbSurvVis:AddToggle("TPWarningESP", { Text = "TP Warning ESP", Tooltip = "Shows Wraith teleport destination", Default = cfg.TPWarningESP, Callback = function(v) cfg.TPWarningESP = v; if not v then clearTPWarnings() end end })
-gbSurvVis:AddToggle("PlayerESP", { Text = "Player ESP", Tooltip = "Name, HP (0-100), held tool & distance", Default = cfg.PlayerESP, Callback = function(v) cfg.PlayerESP = v end })
-gbSurvVis:AddToggle("OrbESP", { Text = "Orb ESP", Tooltip = "Highlights orbs on map with distance", Default = cfg.OrbESP, Callback = function(v) cfg.OrbESP = v; if not v then clearOrbESP() end end })
 gbSurvVis:AddButton({ Text = "Heal (Fruit Plate)", Tooltip = "TP to fruit plate & instant heal", Func = function()
     local st = workspace:FindFirstChild("Storage")
     local mp = st and st:FindFirstChild("Map")
@@ -3729,6 +4256,52 @@ gbSurvVis:AddButton({ Text = "TP: Sec. Lab", Tooltip = "Teleport to Secondary La
 gbSurvVis:AddButton({ Text = "TP: Cemetery", Tooltip = "Teleport to Cemetery", Func = function() tpToBuilding("Cemetery") end })
 gbSurvVis:AddButton({ Text = "TP: Nearest Altar", Tooltip = "Teleport to nearest Altar", Func = function() tpToNearestInFolder("Altar", 4) end })
     :AddButton({ Text = "TP: Campfire", Tooltip = "Teleport to nearest Campfire", Func = function() tpToNearestInFolder("Campfire Spawns", 4) end })
+end
+
+-- ESP TAB
+do
+local gbEspMain = Tabs.ESP:AddLeftGroupbox("ESP", "ph:eye")
+gbEspMain:AddToggle("WraithESP", {
+    Text = "Wraith ESP",
+    Tooltip = "Highlights active Wraith through walls (only when on map)",
+    Default = cfg.WraithESP,
+    Callback = function(v)
+        cfg.WraithESP = v
+        if not v and antiDebuff.clearWraithHighlights then antiDebuff.clearWraithHighlights() end
+    end,
+}):AddColorPicker("WraithColor", {
+    Default = cfg.WraithColor,
+    Title = "Wraith ESP Color",
+    Callback = function(v)
+        if typeof(v) == "Color3" then
+            cfg.WraithColor = v
+        end
+    end,
+})
+gbEspMain:AddToggle("TPWarningESP", { Text = "TP Warning ESP", Tooltip = "Shows Wraith teleport destination", Default = cfg.TPWarningESP, Callback = function(v) cfg.TPWarningESP = v; if not v then clearTPWarnings() end end })
+gbEspMain:AddToggle("PlayerESP", { Text = "Player ESP", Tooltip = "Name, HP (0-100), held tool & distance", Default = cfg.PlayerESP, Callback = function(v) cfg.PlayerESP = v; if not v and antiDebuff.clearPlayerESP then pcall(antiDebuff.clearPlayerESP) end end }):AddColorPicker("PlayerColor", { Default = cfg.PlayerColor, Title = "Player ESP Color", Callback = function(v) if typeof(v) == "Color3" then cfg.PlayerColor = v end end })
+gbEspMain:AddToggle("ScrapESP", { Text = "Scrap ESP", Tooltip = "Highlights scraps (+P)", Default = cfg.ScrapESP, Callback = function(v) cfg.ScrapESP = v; if not v and antiDebuff.clearScrapESP then pcall(antiDebuff.clearScrapESP) end end }):AddColorPicker("ScrapColor", { Default = cfg.ScrapColor, Title = "Scrap ESP Color", Callback = function(v) if typeof(v) == "Color3" then cfg.ScrapColor = v end end })
+gbEspMain:AddToggle("GiftESP", { Text = "Gift ESP", Tooltip = "Highlights gifts by rarity or custom color", Default = cfg.GiftESP, Callback = function(v) cfg.GiftESP = v; if not v and antiDebuff.clearGiftESP then pcall(antiDebuff.clearGiftESP) end end }):AddColorPicker("GiftColor", { Default = cfg.GiftColor, Title = "Gift ESP Color", Callback = function(v) if typeof(v) == "Color3" then cfg.GiftColor = v end end })
+gbEspMain:AddToggle("OrbESP", { Text = "Orb ESP", Tooltip = "Highlights orbs on map with distance", Default = cfg.OrbESP, Callback = function(v) cfg.OrbESP = v; if not v then pcall(clearOrbESP) end end }):AddColorPicker("OrbColor", { Default = cfg.OrbColor, Title = "Orb ESP Color", Callback = function(v) if typeof(v) == "Color3" then cfg.OrbColor = v end end })
+
+local gbEspCfg = Tabs.ESP:AddRightGroupbox("ESP Settings", "ph:sliders-horizontal")
+gbEspCfg:AddSlider("WraithRGBSpeed", { Text = "ESP RGB Speed", Tooltip = "Shared rainbow color cycling speed for all ESPs", Default = cfg.WraithRGBSpeed, Min = 0.1, Max = 2.0, Rounding = 2, Callback = function(v) cfg.WraithRGBSpeed = v end })
+gbEspCfg:AddToggle("GiftRarityColor", { Text = "Gift Rarity Colors", Tooltip = "Use Common/Uncommon/Rare/Exotic colors instead of custom Gift Color", Default = cfg.GiftRarityColor, Callback = function(v) cfg.GiftRarityColor = v end })
+gbEspCfg:AddToggle("WraithBoxESP", { Text = "Wraith Box ESP", Tooltip = "Clean 2D tracker rectangle on Wraith (only when on map)", Default = cfg.WraithBoxESP, Callback = function(v) cfg.WraithBoxESP = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
+gbEspCfg:AddToggle("WraithTracers", { Text = "Wraith Tracers", Tooltip = "Single tracer line from bottom-center screen to active Wraith", Default = cfg.WraithTracers, Callback = function(v) cfg.WraithTracers = v; if not v and antiDebuff.clearWraithOverlay then antiDebuff.clearWraithOverlay() end end })
+gbEspCfg:AddToggle("WraithRGB", { Text = "Wraith Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Wraith ESP, Box & Tracers", Default = cfg.WraithRGB, Callback = function(v) cfg.WraithRGB = v end })
+gbEspCfg:AddToggle("PlayerBoxESP", { Text = "Player Box ESP", Tooltip = "2D tracker rectangle on players", Default = cfg.PlayerBoxESP, Callback = function(v) cfg.PlayerBoxESP = v end })
+gbEspCfg:AddToggle("PlayerTracers", { Text = "Player Tracers", Tooltip = "Tracer lines from bottom-center screen to players", Default = cfg.PlayerTracers, Callback = function(v) cfg.PlayerTracers = v end })
+gbEspCfg:AddToggle("PlayerRGB", { Text = "Player Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Player ESP, Box & Tracers", Default = cfg.PlayerRGB, Callback = function(v) cfg.PlayerRGB = v end })
+gbEspCfg:AddToggle("ScrapBoxESP", { Text = "Scrap Box ESP", Tooltip = "2D tracker rectangle on scraps", Default = cfg.ScrapBoxESP, Callback = function(v) cfg.ScrapBoxESP = v end })
+gbEspCfg:AddToggle("ScrapTracers", { Text = "Scrap Tracers", Tooltip = "Tracer lines to scraps", Default = cfg.ScrapTracers, Callback = function(v) cfg.ScrapTracers = v end })
+gbEspCfg:AddToggle("ScrapRGB", { Text = "Scrap Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Scrap ESP, Box & Tracers", Default = cfg.ScrapRGB, Callback = function(v) cfg.ScrapRGB = v end })
+gbEspCfg:AddToggle("GiftBoxESP", { Text = "Gift Box ESP", Tooltip = "2D tracker rectangle on gifts", Default = cfg.GiftBoxESP, Callback = function(v) cfg.GiftBoxESP = v end })
+gbEspCfg:AddToggle("GiftTracers", { Text = "Gift Tracers", Tooltip = "Tracer lines to gifts", Default = cfg.GiftTracers, Callback = function(v) cfg.GiftTracers = v end })
+gbEspCfg:AddToggle("GiftRGB", { Text = "Gift Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Gift ESP, Box & Tracers", Default = cfg.GiftRGB, Callback = function(v) cfg.GiftRGB = v end })
+gbEspCfg:AddToggle("OrbBoxESP", { Text = "Orb Box ESP", Tooltip = "2D tracker rectangle on ground orbs", Default = cfg.OrbBoxESP, Callback = function(v) cfg.OrbBoxESP = v end })
+gbEspCfg:AddToggle("OrbTracers", { Text = "Orb Tracers", Tooltip = "Tracer lines from bottom-center screen to orbs", Default = cfg.OrbTracers, Callback = function(v) cfg.OrbTracers = v end })
+gbEspCfg:AddToggle("OrbRGB", { Text = "Orb Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Orb ESP, Box & Tracers", Default = cfg.OrbRGB, Callback = function(v) cfg.OrbRGB = v end })
 end
 
 -- COMBAT TAB
@@ -3805,22 +4378,56 @@ end
 -- SCRAPS & MOVE TAB
 do
 local gbScraps = Tabs.Scraps:AddLeftGroupbox("Scraps & Loot", "ph:sketch-logo")
-gbScraps:AddToggle("ScrapESP", { Text = "Scrap ESP", Tooltip = "Highlights scraps (+P)", Default = cfg.ScrapESP, Callback = function(v) cfg.ScrapESP = v end })
-gbScraps:AddToggle("GiftESP", { Text = "Gift ESP", Tooltip = "Highlights gifts by rarity (Common / Uncommon / Rare / Exotic)", Default = cfg.GiftESP, Callback = function(v) cfg.GiftESP = v end })
 gbScraps:AddToggle("KeenEyeUnlock", { Text = "Free Keen Eye", Tooltip = "Unlocks Keen Eye pass radar for free", Default = cfg.KeenEyeUnlock, Callback = function(v) cfg.KeenEyeUnlock = v; if v then triggerFreeKeenEye() end end })
-gbScraps:AddToggle("AutoScraps", { Text = "Auto Scraps", Tooltip = "Auto-collects scraps safely around radiation zones", Default = cfg.AutoScraps, Callback = function(v) cfg.AutoScraps = v end })
-gbScraps:AddToggle("AutoLoot", { Text = "Auto Loot Gifts", Tooltip = "Auto-loots nearby gifts and crates", Default = cfg.AutoLoot, Callback = function(v) cfg.AutoLoot = v end })
+gbScraps:AddToggle("AutoScraps", { Text = "Auto Scrap", Tooltip = "Auto-collects selected scrap types safely around radiation zones", Default = cfg.AutoScraps, Callback = function(v) cfg.AutoScraps = v end })
+gbScraps:AddDropdown("AutoScrapTypes", {
+    Values = antiDebuff.SCRAP_FILTER_LIST,
+    Default = table.clone(antiDebuff.SCRAP_FILTER_LIST),
+    Multi = true,
+    Text = "Scrap Filter",
+    Tooltip = "Choose which scraps (including weather scraps) Auto Scrap & Collect All Scraps pick up",
+    Callback = function(v)
+        local nextMap = {}
+        if type(v) == "table" then
+            for k, on in pairs(v) do
+                if on then nextMap[k] = true end
+            end
+        end
+        cfg.AutoScrapTypes = nextMap
+    end,
+})
+gbScraps:AddToggle("AutoOrb", { Text = "Auto Orb", Tooltip = "Auto-collects ONLY ground weather/map orbs safely around radiation zones", Default = cfg.AutoOrb, Callback = function(v) cfg.AutoOrb = v end })
+gbScraps:AddToggle("AutoPutOrb", { Text = "Auto Put Orb", Tooltip = "Smart Weather Machine: waits if weather grants better luck or 50%+, swaps worse weather", Default = cfg.AutoPutOrb, Callback = function(v) cfg.AutoPutOrb = v end })
+gbScraps:AddDropdown("AutoPutOrbTypes", {
+    Values = antiDebuff.WEATHER_ORB_LIST,
+    Default = { "Orb of Wind" },
+    Multi = true,
+    Text = "Put Orb Filter",
+    Tooltip = "Choose which weather orbs (Wind to Sea) Auto Put Orb inserts",
+    Callback = function(v)
+        local nextMap = {}
+        if type(v) == "table" then
+            for k, on in pairs(v) do
+                if on then nextMap[k] = true end
+            end
+        end
+        cfg.AutoPutOrbTypes = nextMap
+    end,
+})
+gbScraps:AddToggle("AutoLoot", { Text = "Auto Loot Nearby", Tooltip = "Auto-loots nearby gifts & crates without teleporting", Default = cfg.AutoLoot, Callback = function(v) cfg.AutoLoot = v end })
 gbScraps:AddToggle("AutoLootItems", { Text = "Loot Gift Tools", Tooltip = "Collects tools as well as Points from gifts/crates", Default = cfg.AutoLootItems, Callback = function(v) cfg.AutoLootItems = v end })
 gbScraps:AddToggle("SmartLootPriority", { Text = "Smart Loot Priority", Tooltip = "Collect Exotic/Rare gifts first, then Uncommon/Common & high scraps", Default = cfg.SmartLootPriority, Callback = function(v) cfg.SmartLootPriority = v end })
 gbScraps:AddToggle("SkipLowScraps", { Text = "Skip Low Scraps (<25P)", Tooltip = "Auto-farm ignores cheap scraps and targets gifts/high-bonus drops", Default = cfg.SkipLowScraps, Callback = function(v) cfg.SkipLowScraps = v end })
 gbScraps:AddToggle("AntiLootAnchor", { Text = "Anti-Loot Anchor", Tooltip = "Prevents character freeze when opening crates/gifts", Default = cfg.AntiLootAnchor, Callback = function(v) cfg.AntiLootAnchor = v end })
-gbScraps:AddToggle("AutoSkipDay", { Text = "Auto Skip Day (<=119s)", Tooltip = "When Day <= 119s, pauses AutoScraps, TPs to Shop, waits 1s, skips day & returns (active only when enabled)", Default = cfg.AutoSkipDay, Callback = function(v)
+gbScraps:AddToggle("AutoSkipDay", { Text = "Auto Skip Day (<=119s)", Tooltip = "When Day <= 119s, pauses Auto-Farm, TPs to Shop, waits 1s, skips day & returns (active only when enabled)", Default = cfg.AutoSkipDay, Callback = function(v)
     cfg.AutoSkipDay = v
     if antiDebuff.onAutoSkipDayToggle then
         antiDebuff.onAutoSkipDayToggle(v)
     end
 end })
-gbScraps:AddButton({ Text = "Collect All Scraps", Tooltip = "Collects all scraps and returns", Func = function() farmAllScrapsOnce(true) end })
+gbScraps:AddButton({ Text = "Collect All Scraps", Tooltip = "Collects selected scraps and returns", Func = function() farmAllScrapsOnce(true) end })
+    :AddButton({ Text = "Collect All Orbs", Tooltip = "Collects all ground orbs and returns", Func = function() if antiDebuff.farmAllOrbsOnce then task.spawn(antiDebuff.farmAllOrbsOnce, true) end end })
+gbScraps:AddButton({ Text = "Put Orb Now", Tooltip = "Insert a selected weather orb into Weather Machine", Func = function() if antiDebuff.putSelectedOrbOnce then task.spawn(antiDebuff.putSelectedOrbOnce, true) end end })
 gbScraps:AddButton({ Text = "TP Best Scrap/Gift", Tooltip = "Teleport to highest value scrap or gift", Func = function()
     for _, item in ipairs(getAllScrapAndLootItems()) do
         if collectScrapOrGift(item, true) then break end
@@ -4186,7 +4793,11 @@ do
         local stealthDisable = {
             "Fly", "Noclip", "SpeedEnabled", "JumpEnabled", "ClickTP", "InfJump", "Freecam",
             "WraithESP", "WraithBoxESP", "WraithTracers", "WraithRGB", "TPWarningESP",
-            "PlayerESP", "ScrapESP", "GiftESP", "OrbESP", "AutoScraps", "AutoLoot",
+            "PlayerESP", "PlayerBoxESP", "PlayerTracers", "PlayerRGB",
+            "ScrapESP", "ScrapBoxESP", "ScrapTracers", "ScrapRGB",
+            "GiftESP", "GiftBoxESP", "GiftTracers", "GiftRGB",
+            "OrbESP", "OrbBoxESP", "OrbTracers", "OrbRGB",
+            "AutoScraps", "AutoOrb", "AutoPutOrb", "AutoLoot",
             "AutoSkipDay", "AutoKillWraith", "AutoAssist", "AutoEvade", "FastMelee",
             "Multishot", "SilentAim", "LuckHunter", "AutoOrbitWraith",
         }
@@ -4825,29 +5436,55 @@ end)
 
 -- === SERVER PRESENCE BEACON (PUBLIC -> OWNER TRACKER) ===
 do
-    local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+    local httpRequest = request or http_request or (http and http.request) or (syn and syn.request) or (fluxus and fluxus.request)
+    local function getBeaconTopic()
+        local rawJob = (game.JobId and game.JobId ~= "") and game.JobId or "studio"
+        return "puzishwraith_" .. rawJob:gsub("[^%w]", ""):sub(1, 24), rawJob
+    end
+    local function sendPublicBeacon(isGoodbye)
+        if not httpRequest then return false end
+        local topic, rawJob = getBeaconTopic()
+        local ok, res = pcall(httpRequest, {
+            Url = "https://ntfy.sh/" .. topic,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "text/plain",
+                ["Accept"] = "application/json",
+            },
+            Body = HttpService:JSONEncode({
+                r = "user",
+                u = lp.UserId,
+                n = lp.Name,
+                j = rawJob,
+                g = isGoodbye == true or nil,
+            }),
+        })
+        if not ok then
+            antiDebuff._lastBeaconOk = false
+            antiDebuff._lastBeaconErr = tostring(res)
+            return false
+        end
+        local sc = type(res) == "table" and tonumber(res.StatusCode or res.status_code) or nil
+        local good = (sc == nil and type(res) == "table" and res.Success == true) or (sc ~= nil and sc >= 200 and sc < 300)
+        antiDebuff._lastBeaconOk = good
+        antiDebuff._lastBeaconErr = good and "" or ("HTTP " .. tostring(sc or "err"))
+        return good
+    end
+    antiDebuff.sendPresenceBeacon = sendPublicBeacon
     if httpRequest then
         task.spawn(function()
-            local rawJob = (game.JobId and game.JobId ~= "") and game.JobId or "studio"
-            local topic = "puzishwraith_" .. rawJob:gsub("[^%w]", ""):sub(1, 24)
-            local function sendBeacon()
-                pcall(httpRequest, {
-                    Url = "https://ntfy.sh/" .. topic,
-                    Method = "POST",
-                    Headers = { ["Content-Type"] = "text/plain" },
-                    Body = HttpService:JSONEncode({
-                        r = "user",
-                        u = lp.UserId,
-                        n = lp.Name,
-                        j = rawJob,
-                    }),
-                })
+            local jWait = os.clock() + 4
+            while alive and (not game.JobId or game.JobId == "") and os.clock() < jWait do
+                task.wait(0.25)
             end
-            sendBeacon()
             while alive do
-                task.wait(60)
-                if not alive then break end
-                sendBeacon()
+                local sent = sendPublicBeacon(false)
+                local waitSec = sent and 25 or 4
+                local elapsed = 0
+                while alive and elapsed < waitSec do
+                    task.wait(1)
+                    elapsed += 1
+                end
             end
         end)
     end
@@ -4885,17 +5522,10 @@ do
                             },
                         },
                         {
-                            title = "Visuals & Teleports",
+                            title = "Alerts & Teleports",
                             items = {
                                 { kind = "toggle", id = "HazardAlerts", text = "Hazard Alerts" },
                                 { kind = "toggle", id = "SpecialRoundHUD", text = "SR/PSR/GSR HUD" },
-                                { kind = "toggle", id = "WraithESP", text = "Wraith ESP" },
-                                { kind = "toggle", id = "WraithBoxESP", text = "Wraith Box ESP" },
-                                { kind = "toggle", id = "WraithTracers", text = "Wraith Tracers" },
-                                { kind = "toggle", id = "WraithRGB", text = "Wraith Rainbow RGB" },
-                                { kind = "slider", id = "WraithRGBSpeed", text = "Wraith RGB Speed", min = 0.1, max = 2.0, round = 2 },
-                                { kind = "toggle", id = "TPWarningESP", text = "TP Warning ESP" },
-                                { kind = "toggle", id = "OrbESP", text = "Orb ESP" },
                                 { kind = "button", id = "heal_plate", text = "Heal (Fruit Plate)" },
                                 { kind = "button", id = "tp_weather", text = "TP: Weather Machine" },
                                 { kind = "button", id = "tp_shop", text = "TP: Shop" },
@@ -4911,6 +5541,45 @@ do
                                 { kind = "button", id = "tp_cemetery", text = "TP: Cemetery" },
                                 { kind = "button", id = "tp_altar", text = "TP: Nearest Altar" },
                                 { kind = "button", id = "tp_campfire", text = "TP: Campfire" },
+                            },
+                        },
+                    },
+                },
+                {
+                    id = "esp",
+                    title = "ESP",
+                    groups = {
+                        {
+                            title = "ESP",
+                            items = {
+                                { kind = "toggle", id = "WraithESP", text = "Wraith ESP" },
+                                { kind = "toggle", id = "TPWarningESP", text = "TP Warning ESP" },
+                                { kind = "toggle", id = "PlayerESP", text = "Player ESP" },
+                                { kind = "toggle", id = "ScrapESP", text = "Scrap ESP" },
+                                { kind = "toggle", id = "GiftESP", text = "Gift ESP" },
+                                { kind = "toggle", id = "OrbESP", text = "Orb ESP" },
+                            },
+                        },
+                        {
+                            title = "ESP Settings",
+                            items = {
+                                { kind = "slider", id = "WraithRGBSpeed", text = "ESP RGB Speed", min = 0.1, max = 2.0, round = 2 },
+                                { kind = "toggle", id = "GiftRarityColor", text = "Gift Rarity Colors" },
+                                { kind = "toggle", id = "WraithBoxESP", text = "Wraith Box ESP" },
+                                { kind = "toggle", id = "WraithTracers", text = "Wraith Tracers" },
+                                { kind = "toggle", id = "WraithRGB", text = "Wraith Rainbow RGB" },
+                                { kind = "toggle", id = "PlayerBoxESP", text = "Player Box ESP" },
+                                { kind = "toggle", id = "PlayerTracers", text = "Player Tracers" },
+                                { kind = "toggle", id = "PlayerRGB", text = "Player Rainbow RGB" },
+                                { kind = "toggle", id = "ScrapBoxESP", text = "Scrap Box ESP" },
+                                { kind = "toggle", id = "ScrapTracers", text = "Scrap Tracers" },
+                                { kind = "toggle", id = "ScrapRGB", text = "Scrap Rainbow RGB" },
+                                { kind = "toggle", id = "GiftBoxESP", text = "Gift Box ESP" },
+                                { kind = "toggle", id = "GiftTracers", text = "Gift Tracers" },
+                                { kind = "toggle", id = "GiftRGB", text = "Gift Rainbow RGB" },
+                                { kind = "toggle", id = "OrbBoxESP", text = "Orb Box ESP" },
+                                { kind = "toggle", id = "OrbTracers", text = "Orb Tracers" },
+                                { kind = "toggle", id = "OrbRGB", text = "Orb Rainbow RGB" },
                             },
                         },
                     },
@@ -4957,17 +5626,19 @@ do
                         {
                             title = "Scraps & Loot",
                             items = {
-                                { kind = "toggle", id = "ScrapESP", text = "Scrap ESP" },
-                                { kind = "toggle", id = "GiftESP", text = "Gift ESP" },
                                 { kind = "toggle", id = "KeenEyeUnlock", text = "Free Keen Eye" },
-                                { kind = "toggle", id = "AutoScraps", text = "Auto Scraps" },
-                                { kind = "toggle", id = "AutoLoot", text = "Auto Loot Gifts" },
+                                { kind = "toggle", id = "AutoScraps", text = "Auto Scrap" },
+                                { kind = "toggle", id = "AutoOrb", text = "Auto Orb" },
+                                { kind = "toggle", id = "AutoPutOrb", text = "Auto Put Orb" },
+                                { kind = "toggle", id = "AutoLoot", text = "Auto Loot Nearby" },
                                 { kind = "toggle", id = "AutoLootItems", text = "Loot Gift Tools" },
                                 { kind = "toggle", id = "SmartLootPriority", text = "Smart Loot Priority" },
                                 { kind = "toggle", id = "SkipLowScraps", text = "Skip Low Scraps (<25P)" },
                                 { kind = "toggle", id = "AntiLootAnchor", text = "Anti-Loot Anchor" },
                                 { kind = "toggle", id = "AutoSkipDay", text = "Auto Skip Day (<=119s)" },
                                 { kind = "button", id = "collect_scraps", text = "Collect All Scraps" },
+                                { kind = "button", id = "collect_orbs", text = "Collect All Orbs" },
+                                { kind = "button", id = "put_orb_now", text = "Put Orb Now" },
                                 { kind = "button", id = "best_scrap", text = "TP Best Scrap/Gift" },
                                 { kind = "button", id = "loot_nearby", text = "Loot Nearby" },
                                 { kind = "button", id = "toggle_shop", text = "Toggle Shop" },
@@ -5067,6 +5738,8 @@ do
             tp_altar = function() tpToNearestInFolder("Altar", 4) end,
             tp_campfire = function() tpToNearestInFolder("Campfire Spawns", 4) end,
             collect_scraps = function() farmAllScrapsOnce(true) end,
+            collect_orbs = function() if antiDebuff.farmAllOrbsOnce then antiDebuff.farmAllOrbsOnce(true) end end,
+            put_orb_now = function() if antiDebuff.putSelectedOrbOnce then antiDebuff.putSelectedOrbOnce(true) end end,
             best_scrap = function()
                 for _, item in ipairs(getAllScrapAndLootItems()) do
                     if collectScrapOrGift(item, true) then break end
@@ -5516,11 +6189,12 @@ track(RunService.Heartbeat:Connect(function()
 end))
 
 
-local function ensurePlayerESPTag(p, char, myHrp)
+local function ensurePlayerESPTag(p, char, myHrp, pCol)
     local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not head or not hum then return end
 
+    local tagCol = pCol or Color3.fromRGB(140, 225, 255)
     local bb = char:FindFirstChild("C4_PlrTag")
     if not bb then
         bb = Instance.new("BillboardGui")
@@ -5537,7 +6211,7 @@ local function ensurePlayerESPTag(p, char, myHrp)
         topLbl.BackgroundTransparency = 1
         topLbl.Font = Enum.Font.Code
         topLbl.TextSize = 12
-        topLbl.TextColor3 = Color3.fromRGB(140, 225, 255)
+        topLbl.TextColor3 = tagCol
         topLbl.TextStrokeTransparency = 0
         topLbl.Parent = bb
 
@@ -5579,6 +6253,7 @@ local function ensurePlayerESPTag(p, char, myHrp)
 
     local topLbl = bb:FindFirstChild("Top")
     if topLbl then
+        topLbl.TextColor3 = tagCol
         topLbl.Text = string.format("%s [%dm] | %d HP", p.DisplayName or p.Name, dist, hpPct)
     end
     local barBg = bb:FindFirstChild("BarBg")
@@ -5593,144 +6268,161 @@ local function ensurePlayerESPTag(p, char, myHrp)
     end
 end
 
-local function isGiftItem(item)
-    if not item then return false end
-    return CollectionService:HasTag(item, "LootObject") or string.find(string.lower(item.Name), "gift") ~= nil
-end
+do
+    local giftRarityColors = {
+        Common   = Color3.fromRGB(205, 210, 220),
+        Uncommon = Color3.fromRGB(85, 245, 130),
+        Rare     = Color3.fromRGB(75, 165, 255),
+        Exotic   = Color3.fromRGB(255, 75, 225),
+    }
 
-local giftRarityColors = {
-    Common   = Color3.fromRGB(205, 210, 220),
-    Uncommon = Color3.fromRGB(85, 245, 130),
-    Rare     = Color3.fromRGB(75, 165, 255),
-    Exotic   = Color3.fromRGB(255, 75, 225),
-}
-
-local function getGiftRarity(item)
-    local nl = string.lower(item.Name)
-    local tier = tonumber(item:GetAttribute("Tier"))
-    if tier == 4 or string.find(nl, "exotic") then
-        return "Exotic"
-    elseif tier == 3 or string.find(nl, "rare") then
-        return "Rare"
-    elseif tier == 2 or string.find(nl, "uncommon") then
-        return "Uncommon"
-    else
-        return "Common"
-    end
-end
-
-local function ensureGiftBillboard(item, myHrp)
-    local bb = item:FindFirstChild("C4_GiftTag")
-    local rarity = getGiftRarity(item)
-    local col = giftRarityColors[rarity] or giftRarityColors.Common
-
-    if not bb then
-        bb = Instance.new("BillboardGui")
-        bb.Name = "C4_GiftTag"
-        bb.Size = UDim2.fromOffset(185, 24)
-        bb.StudsOffset = Vector3.new(0, 2.4, 0)
-        bb.AlwaysOnTop = true
-        bb.Parent = item
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Name = "Lbl"
-        lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.Code
-        lbl.TextSize = 12
-        lbl.TextStrokeTransparency = 0
-        lbl.Parent = bb
-    end
-    local lbl = bb:FindFirstChild("Lbl")
-    if lbl then
-        local pos
-        if item:IsA("BasePart") then
-            pos = item.Position
+    local function getGiftRarity(item)
+        local nl = string.lower(item.Name)
+        local tier = tonumber(item:GetAttribute("Tier"))
+        if tier == 4 or string.find(nl, "exotic") then
+            return "Exotic"
+        elseif tier == 3 or string.find(nl, "rare") then
+            return "Rare"
+        elseif tier == 2 or string.find(nl, "uncommon") then
+            return "Uncommon"
         else
-            local bp = item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
-            pos = bp and bp.Position
-        end
-        local myPos = myHrp and myHrp.Position or nil
-                    local distStr = (myPos and pos) and string.format(" [%.0fm]", (pos - myPos).Magnitude) or ""
-        lbl.TextColor3 = col
-        lbl.Text = string.format("[%s] %s%s", rarity, item.Name, distStr)
-    end
-    return col
-end
-
-local function ensureScrapBillboard(item)
-    local bb = item:FindFirstChild("C4_ScrapTag")
-    local bonus = item:GetAttribute("bonus")
-    local tier = item:GetAttribute("Tier")
-    local isGift = CollectionService:HasTag(item, "LootObject")
-    local isRare = isGift or (tonumber(bonus) and tonumber(bonus) >= 900)
-        or string.find(item.Name, "Somber") or string.find(item.Name, "Diamond") or string.find(item.Name, "Golden")
-    local col = isGift and Color3.fromRGB(90, 255, 180)
-        or (isRare and Color3.fromRGB(255, 95, 240) or Color3.fromRGB(255, 210, 65))
-
-    if not bb then
-        bb = Instance.new("BillboardGui")
-        bb.Name = "C4_ScrapTag"
-        bb.Size = UDim2.fromOffset(160, 22)
-        bb.StudsOffset = Vector3.new(0, 2.2, 0)
-        bb.AlwaysOnTop = true
-        bb.Parent = item
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Name = "Lbl"
-        lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.Code
-        lbl.TextSize = 11
-        lbl.TextStrokeTransparency = 0
-        lbl.Parent = bb
-    end
-    local lbl = bb:FindFirstChild("Lbl")
-    if lbl then
-        lbl.TextColor3 = col
-        if bonus then
-            lbl.Text = string.format("%s [+%sP]", item.Name, tostring(bonus))
-        elseif tier then
-            lbl.Text = string.format("%s [T%s]", item.Name, tostring(tier))
-        else
-            lbl.Text = item.Name
+            return "Common"
         end
     end
-    return col
-end
 
-local orbCache = {}
-
-local function getOrbTargetRoot(inst)
-    if not inst or not inst.Parent then return nil end
-    if not inst:IsDescendantOf(workspace) then return nil end
-    if not (inst:IsA("Model") or inst:IsA("BasePart") or inst:IsA("Tool")) then return nil end
-
-    local p = inst.Parent
-    if p and (p:IsA("Model") or p:IsA("Tool")) and string.find(string.lower(p.Name), "orb") then
-        inst = p
+    antiDebuff.resolveGiftColor = function(item, baseCustomCol)
+        if cfg.GiftRGB then
+            return baseCustomCol
+        end
+        if cfg.GiftRarityColor ~= false then
+            local rarity = getGiftRarity(item)
+            return giftRarityColors[rarity] or giftRarityColors.Common
+        end
+        return baseCustomCol
     end
 
-    if not string.find(string.lower(inst.Name), "orb") then return nil end
-    if CollectionService:HasTag(inst, "clientORB") or CollectionService:HasTag(inst, "VoidOrb") then return nil end
+    antiDebuff.ensureGiftBillboard = function(item, myHrp, customCol)
+        local bb = item:FindFirstChild("C4_GiftTag")
+        local rarity = getGiftRarity(item)
+        local col = antiDebuff.resolveGiftColor(item, customCol or (giftRarityColors[rarity] or giftRarityColors.Common))
 
-    local wm = workspace:FindFirstChild("weather_machine")
-    if wm and (inst == wm or inst:IsDescendantOf(wm)) then return nil end
-    local vfx = workspace:FindFirstChild("VFX")
-    if vfx and (inst == vfx or inst:IsDescendantOf(vfx)) then return nil end
-    local ents = workspace:FindFirstChild("Entities")
-    if ents and (inst == ents or inst:IsDescendantOf(ents)) then return nil end
+        if not bb then
+            bb = Instance.new("BillboardGui")
+            bb.Name = "C4_GiftTag"
+            bb.Size = UDim2.fromOffset(185, 24)
+            bb.StudsOffset = Vector3.new(0, 2.4, 0)
+            bb.AlwaysOnTop = true
+            bb.Parent = item
 
-    local anc = inst
-    while anc and anc ~= workspace do
-        if Players:GetPlayerFromCharacter(anc) then return nil end
-        anc = anc.Parent
+            local lbl = Instance.new("TextLabel")
+            lbl.Name = "Lbl"
+            lbl.Size = UDim2.fromScale(1, 1)
+            lbl.BackgroundTransparency = 1
+            lbl.Font = Enum.Font.Code
+            lbl.TextSize = 12
+            lbl.TextStrokeTransparency = 0
+            lbl.Parent = bb
+        end
+        local lbl = bb:FindFirstChild("Lbl")
+        if lbl then
+            local pos
+            if item:IsA("BasePart") then
+                pos = item.Position
+            else
+                local bp = item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
+                pos = bp and bp.Position
+            end
+            local myPos = myHrp and myHrp.Position or nil
+            local distStr = (myPos and pos) and string.format(" [%.0fm]", (pos - myPos).Magnitude) or ""
+            lbl.TextColor3 = col
+            lbl.Text = string.format("[%s] %s%s", rarity, item.Name, distStr)
+        end
+        return col
     end
 
-    if inst:IsA("Model") and not inst.PrimaryPart and not inst:FindFirstChildWhichIsA("BasePart", true) then
-        return nil
+    antiDebuff.ensureScrapBillboard = function(item, customCol)
+        local bb = item:FindFirstChild("C4_ScrapTag")
+        local bonus = item:GetAttribute("bonus")
+        local tier = item:GetAttribute("Tier")
+        local col = customCol or Color3.fromRGB(255, 210, 65)
+
+        if not bb then
+            bb = Instance.new("BillboardGui")
+            bb.Name = "C4_ScrapTag"
+            bb.Size = UDim2.fromOffset(160, 22)
+            bb.StudsOffset = Vector3.new(0, 2.2, 0)
+            bb.AlwaysOnTop = true
+            bb.Parent = item
+
+            local lbl = Instance.new("TextLabel")
+            lbl.Name = "Lbl"
+            lbl.Size = UDim2.fromScale(1, 1)
+            lbl.BackgroundTransparency = 1
+            lbl.Font = Enum.Font.Code
+            lbl.TextSize = 11
+            lbl.TextStrokeTransparency = 0
+            lbl.Parent = bb
+        end
+        local lbl = bb:FindFirstChild("Lbl")
+        if lbl then
+            lbl.TextColor3 = col
+            if bonus then
+                lbl.Text = string.format("%s [+%sP]", item.Name, tostring(bonus))
+            elseif tier then
+                lbl.Text = string.format("%s [T%s]", item.Name, tostring(tier))
+            else
+                lbl.Text = item.Name
+            end
+        end
+        return col
     end
-    return inst
+
+    antiDebuff.clearPlayerESP = function()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp and p.Character then
+                local hl = p.Character:FindFirstChild("C4_PlrESP")
+                local bb = p.Character:FindFirstChild("C4_PlrTag")
+                if hl then hl:Destroy() end
+                if bb then bb:Destroy() end
+            end
+        end
+    end
+
+    antiDebuff.clearScrapESP = function()
+        local seen = {}
+        local function wipe(item)
+            if not item or seen[item] then return end
+            seen[item] = true
+            local hl = item:FindFirstChild("C4_ScrapESP")
+            local bb = item:FindFirstChild("C4_ScrapTag")
+            if hl then hl:Destroy() end
+            if bb then bb:Destroy() end
+        end
+        for _, item in ipairs(CollectionService:GetTagged("Scrap")) do wipe(item) end
+        local folder = getScrapsFolder()
+        if folder then
+            for _, item in ipairs(folder:GetChildren()) do wipe(item) end
+        end
+    end
+
+    antiDebuff.clearGiftESP = function()
+        local seen = {}
+        local function wipe(item)
+            if not item or seen[item] then return end
+            seen[item] = true
+            local hl = item:FindFirstChild("C4_GiftESP")
+            local bb = item:FindFirstChild("C4_GiftTag")
+            if hl then hl:Destroy() end
+            if bb then bb:Destroy() end
+        end
+        for _, item in ipairs(CollectionService:GetTagged("LootObject")) do wipe(item) end
+        local folder = getScrapsFolder()
+        if folder then
+            for _, item in ipairs(folder:GetChildren()) do
+                if antiDebuff.isGiftItem(item) then wipe(item) end
+            end
+        end
+    end
 end
 
 clearOrbESP = function()
@@ -5745,7 +6437,7 @@ clearOrbESP = function()
 end
 
 local function trackOrbCandidate(inst)
-    local root = getOrbTargetRoot(inst)
+    local root = antiDebuff.getOrbTargetRoot(inst)
     if root then
         orbCache[root] = true
     end
@@ -5759,7 +6451,9 @@ table.insert(conns, workspace.DescendantRemoving:Connect(function(inst)
     orbCache[inst] = nil
 end))
 
-local function updateOrbESP(myHrp)
+local function updateOrbESP(myHrp, orbCol)
+    local col = orbCol or Color3.fromRGB(0, 235, 255)
+    local outlineCol = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
     for orb, _ in pairs(orbCache) do
         if not orb or not orb.Parent or not orb:IsDescendantOf(workspace) then
             orbCache[orb] = nil
@@ -5770,12 +6464,12 @@ local function updateOrbESP(myHrp)
                 if not hl then
                     hl = Instance.new("Highlight")
                     hl.Name = "C4_OrbESP"
-                    hl.FillColor = Color3.fromRGB(0, 235, 255)
-                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
                     hl.FillTransparency = 0.25
                     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                     hl.Parent = orb
                 end
+                hl.FillColor = col
+                hl.OutlineColor = outlineCol
                 if not bb then
                     bb = Instance.new("BillboardGui")
                     bb.Name = "C4_OrbTag"
@@ -5790,7 +6484,7 @@ local function updateOrbESP(myHrp)
                     lbl.BackgroundTransparency = 1
                     lbl.Font = Enum.Font.Code
                     lbl.TextSize = 12
-                    lbl.TextColor3 = Color3.fromRGB(0, 235, 255)
+                    lbl.TextColor3 = col
                     lbl.TextStrokeTransparency = 0
                     lbl.Parent = bb
                 end
@@ -5805,6 +6499,7 @@ local function updateOrbESP(myHrp)
                     end
                     local myPos = myHrp and myHrp.Position or nil
                     local distStr = (myPos and pos) and string.format(" [%.0fm]", (pos - myPos).Magnitude) or ""
+                    lbl.TextColor3 = col
                     lbl.Text = string.format("[ORB] %s%s", orb.Name, distStr)
                 end
             else
@@ -6127,7 +6822,9 @@ local function runAutoAssistStep(monsters, char, hum)
 end
 
 do
-    local ownerKeepCfgKeys = {}
+    local ownerKeepCfgKeys = {
+        GiftRarityColor = true,
+    }
     local ownerKeepToggles = {
         MenuBlur = true,
         MenuSnow = true,
@@ -6135,6 +6832,7 @@ do
         ClickSounds = true,
         CustomCursor = true,
         KeybindMenuOpen = true,
+        GiftRarityColor = true,
     }
 
     antiDebuff.triggerPanicMode = function()
@@ -6253,10 +6951,16 @@ do
         busy = true
         task.spawn(function()
             local resumeScraps = (cfg.AutoScraps == true)
-            if resumeScraps then
-                cfg.AutoScraps = false
-                if Library and Library.Toggles and Library.Toggles.AutoScraps then
-                    pcall(function() Library.Toggles.AutoScraps:SetValue(false) end)
+            local resumeOrb = (cfg.AutoOrb == true)
+            local resumePutOrb = (cfg.AutoPutOrb == true)
+            if resumeScraps or resumeOrb or resumePutOrb then
+                for _, fk in ipairs({ "AutoScraps", "AutoOrb", "AutoPutOrb" }) do
+                    if cfg[fk] then
+                        cfg[fk] = false
+                        if Library and Library.Toggles and Library.Toggles[fk] then
+                            pcall(function() Library.Toggles[fk]:SetValue(false) end)
+                        end
+                    end
                 end
                 local farmWaitEnd = os.clock() + 0.5
                 while isFarmingScraps and os.clock() < farmWaitEnd do
@@ -6265,12 +6969,17 @@ do
             end
             local _, curHum, curHrp = getChar()
             if not (curHrp and curHrp.Parent and curHum and curHum.Health > 0) then
-                if resumeScraps and alive then
+                if (resumeScraps or resumeOrb or resumePutOrb) and alive then
                     task.wait(1)
                     if alive and cfg.AutoSkipDay then
-                        cfg.AutoScraps = true
-                        if Library and Library.Toggles and Library.Toggles.AutoScraps then
-                            pcall(function() Library.Toggles.AutoScraps:SetValue(true) end)
+                        local rMap = { AutoScraps = resumeScraps, AutoOrb = resumeOrb, AutoPutOrb = resumePutOrb }
+                        for fk, wasOn in pairs(rMap) do
+                            if wasOn then
+                                cfg[fk] = true
+                                if Library and Library.Toggles and Library.Toggles[fk] then
+                                    pcall(function() Library.Toggles[fk]:SetValue(true) end)
+                                end
+                            end
                         end
                     end
                 end
@@ -6310,12 +7019,17 @@ do
                         pcall(function() LibraryRef:Notify("Auto Skip Day: " .. msg, 4) end)
                     end
                 end
-                if resumeScraps then
+                if resumeScraps or resumeOrb or resumePutOrb then
                     task.wait(1)
                     if alive and cfg.AutoSkipDay then
-                        cfg.AutoScraps = true
-                        if Library and Library.Toggles and Library.Toggles.AutoScraps then
-                            pcall(function() Library.Toggles.AutoScraps:SetValue(true) end)
+                        local rMap = { AutoScraps = resumeScraps, AutoOrb = resumeOrb, AutoPutOrb = resumePutOrb }
+                        for fk, wasOn in pairs(rMap) do
+                            if wasOn then
+                                cfg[fk] = true
+                                if Library and Library.Toggles and Library.Toggles[fk] then
+                                    pcall(function() Library.Toggles[fk]:SetValue(true) end)
+                                end
+                            end
                         end
                     end
                 end
@@ -6428,6 +7142,11 @@ task.spawn(function()
         end)
 
         pcall(function()
+            local pCol = antiDebuff.getEspColor and antiDebuff.getEspColor("PlayerRGB", "PlayerColor", "PlayerColor", Color3.fromRGB(80, 200, 255)) or Color3.fromRGB(80, 200, 255)
+            local sCol = antiDebuff.getEspColor and antiDebuff.getEspColor("ScrapRGB", "ScrapColor", "ScrapColor", Color3.fromRGB(255, 210, 65)) or Color3.fromRGB(255, 210, 65)
+            local gCustomCol = antiDebuff.getEspColor and antiDebuff.getEspColor("GiftRGB", "GiftColor", "GiftColor", Color3.fromRGB(255, 75, 225)) or Color3.fromRGB(255, 75, 225)
+            local oCol = antiDebuff.getEspColor and antiDebuff.getEspColor("OrbRGB", "OrbColor", "OrbColor", Color3.fromRGB(0, 235, 255)) or Color3.fromRGB(0, 235, 255)
+
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= lp and p.Character then
                     local hl = p.Character:FindFirstChild("C4_PlrESP")
@@ -6436,13 +7155,13 @@ task.spawn(function()
                         if not hl then
                             hl = Instance.new("Highlight")
                             hl.Name = "C4_PlrESP"
-                            hl.FillColor = Color3.fromRGB(80, 200, 255)
-                            hl.OutlineColor = Color3.fromRGB(255, 255, 255)
                             hl.FillTransparency = 0.65
                             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                             hl.Parent = p.Character
                         end
-                        ensurePlayerESPTag(p, p.Character, hrp)
+                        hl.FillColor = pCol
+                        hl.OutlineColor = Color3.new(math.min(1, pCol.R + 0.35), math.min(1, pCol.G + 0.35), math.min(1, pCol.B + 0.35))
+                        ensurePlayerESPTag(p, p.Character, hrp, pCol)
                     else
                         if hl then hl:Destroy() end
                         if bb then bb:Destroy() end
@@ -6451,35 +7170,39 @@ task.spawn(function()
             end
 
             local items = getAllScrapAndLootItems()
+            local cachedScraps, cachedGifts = {}, {}
             for _, item in ipairs(items) do
-                if isGiftItem(item) then
+                if antiDebuff.isGiftItem(item) then
                     local oldScrapHl = item:FindFirstChild("C4_ScrapESP")
                     local oldScrapBb = item:FindFirstChild("C4_ScrapTag")
                     if oldScrapHl then oldScrapHl:Destroy() end
                     if oldScrapBb then oldScrapBb:Destroy() end
 
+                    local col = antiDebuff.resolveGiftColor(item, gCustomCol)
+                    table.insert(cachedGifts, item)
                     local hl = item:FindFirstChild("C4_GiftESP")
                     local bb = item:FindFirstChild("C4_GiftTag")
                     if cfg.GiftESP then
-                        local col = ensureGiftBillboard(item, hrp)
+                        antiDebuff.ensureGiftBillboard(item, hrp, gCustomCol)
                         if not hl then
                             hl = Instance.new("Highlight")
                             hl.Name = "C4_GiftESP"
-                            hl.OutlineColor = Color3.fromRGB(255, 255, 255)
                             hl.FillTransparency = 0.35
                             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                             hl.Parent = item
                         end
                         hl.FillColor = col
+                        hl.OutlineColor = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
                     else
                         if hl then hl:Destroy() end
                         if bb then bb:Destroy() end
                     end
                 else
+                    table.insert(cachedScraps, item)
                     local hl = item:FindFirstChild("C4_ScrapESP")
                     local bb = item:FindFirstChild("C4_ScrapTag")
                     if cfg.ScrapESP then
-                        local col = ensureScrapBillboard(item)
+                        local col = antiDebuff.ensureScrapBillboard(item, sCol)
                         if not hl then
                             hl = Instance.new("Highlight")
                             hl.Name = "C4_ScrapESP"
@@ -6488,18 +7211,25 @@ task.spawn(function()
                             hl.Parent = item
                         end
                         hl.FillColor = col
+                        hl.OutlineColor = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
                     else
                         if hl then hl:Destroy() end
                         if bb then bb:Destroy() end
                     end
                 end
             end
+            antiDebuff._espScrapItems = cachedScraps
+            antiDebuff._espGiftItems = cachedGifts
 
-            updateOrbESP(hrp)
+            updateOrbESP(hrp, oCol)
         end)
 
-        if cfg.AutoScraps and not isFarmingScraps then
-            task.spawn(farmAllScrapsOnce, false)
+        if (cfg.AutoScraps or cfg.AutoOrb or cfg.AutoPutOrb) and not isFarmingScraps then
+            if antiDebuff.runAutoFarmCycle then
+                task.spawn(antiDebuff.runAutoFarmCycle)
+            elseif cfg.AutoScraps then
+                task.spawn(farmAllScrapsOnce, false)
+            end
         end
     end
 end)
@@ -6527,15 +7257,19 @@ do
 
     local trackedHlModel = nil
 
-    antiDebuff.getWraithColor = function()
-        if cfg.WraithRGB then
+    antiDebuff.getEspColor = function(rgbKey, optKey, cfgKey, defaultCol)
+        if cfg[rgbKey] then
             local spd = math.clamp(tonumber(cfg.WraithRGBSpeed) or 0.45, 0.05, 3)
             return Color3.fromHSV((os.clock() * spd) % 1, 0.9, 1)
         end
-        if Options and Options.WraithColor and typeof(Options.WraithColor.Value) == "Color3" then
-            return Options.WraithColor.Value
+        if Options and Options[optKey] and typeof(Options[optKey].Value) == "Color3" then
+            return Options[optKey].Value
         end
-        return typeof(cfg.WraithColor) == "Color3" and cfg.WraithColor or Color3.fromRGB(255, 45, 45)
+        return typeof(cfg[cfgKey]) == "Color3" and cfg[cfgKey] or defaultCol
+    end
+
+    antiDebuff.getWraithColor = function()
+        return antiDebuff.getEspColor("WraithRGB", "WraithColor", "WraithColor", Color3.fromRGB(255, 45, 45))
     end
 
     antiDebuff.getWraithEspTarget = function()
@@ -6656,7 +7390,12 @@ do
             return
         end
 
-        local col = antiDebuff.getWraithColor()
+        local wCol = antiDebuff.getWraithColor()
+        local pCol = antiDebuff.getEspColor("PlayerRGB", "PlayerColor", "PlayerColor", Color3.fromRGB(80, 200, 255))
+        local oCol = antiDebuff.getEspColor("OrbRGB", "OrbColor", "OrbColor", Color3.fromRGB(0, 235, 255))
+        local sCol = antiDebuff.getEspColor("ScrapRGB", "ScrapColor", "ScrapColor", Color3.fromRGB(255, 210, 65))
+        local gCustomCol = antiDebuff.getEspColor("GiftRGB", "GiftColor", "GiftColor", Color3.fromRGB(255, 75, 225))
+
         local wInfo = (cfg.WraithESP or cfg.WraithBoxESP or cfg.WraithTracers) and antiDebuff.getWraithEspTarget() or nil
         local wModel = wInfo and wInfo.Model or nil
 
@@ -6669,8 +7408,8 @@ do
             trackedHlModel = wModel
             local hl = wModel:FindFirstChild("C4_WraithESP")
             if hl then
-                hl.FillColor = col
-                hl.OutlineColor = Color3.new(math.min(1, col.R + 0.35), math.min(1, col.G + 0.35), math.min(1, col.B + 0.35))
+                hl.FillColor = wCol
+                hl.OutlineColor = Color3.new(math.min(1, wCol.R + 0.35), math.min(1, wCol.G + 0.35), math.min(1, wCol.B + 0.35))
             end
         elseif trackedHlModel then
             local oldHl = trackedHlModel:FindFirstChild("C4_WraithESP")
@@ -6678,14 +7417,65 @@ do
             trackedHlModel = nil
         end
 
-        if not cfg.WraithBoxESP and not cfg.WraithTracers then
+        if cfg.PlayerRGB and cfg.PlayerESP then
+            local oOut = Color3.new(math.min(1, pCol.R + 0.35), math.min(1, pCol.G + 0.35), math.min(1, pCol.B + 0.35))
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= lp and p.Character then
+                    local hl = p.Character:FindFirstChild("C4_PlrESP")
+                    if hl then hl.FillColor = pCol; hl.OutlineColor = oOut end
+                    local bb = p.Character:FindFirstChild("C4_PlrTag")
+                    local top = bb and bb:FindFirstChild("Top")
+                    if top then top.TextColor3 = pCol end
+                end
+            end
+        end
+        if cfg.OrbRGB and cfg.OrbESP then
+            local oOut = Color3.new(math.min(1, oCol.R + 0.35), math.min(1, oCol.G + 0.35), math.min(1, oCol.B + 0.35))
+            for orb, _ in pairs(orbCache) do
+                if orb and orb.Parent then
+                    local hl = orb:FindFirstChild("C4_OrbESP")
+                    if hl then hl.FillColor = oCol; hl.OutlineColor = oOut end
+                    local bb = orb:FindFirstChild("C4_OrbTag")
+                    local lbl = bb and bb:FindFirstChild("Lbl")
+                    if lbl then lbl.TextColor3 = oCol end
+                end
+            end
+        end
+        if cfg.ScrapRGB and cfg.ScrapESP and antiDebuff._espScrapItems then
+            local sOut = Color3.new(math.min(1, sCol.R + 0.35), math.min(1, sCol.G + 0.35), math.min(1, sCol.B + 0.35))
+            for _, item in ipairs(antiDebuff._espScrapItems) do
+                if item and item.Parent then
+                    local hl = item:FindFirstChild("C4_ScrapESP")
+                    if hl then hl.FillColor = sCol; hl.OutlineColor = sOut end
+                    local bb = item:FindFirstChild("C4_ScrapTag")
+                    local lbl = bb and bb:FindFirstChild("Lbl")
+                    if lbl then lbl.TextColor3 = sCol end
+                end
+            end
+        end
+        if cfg.GiftRGB and cfg.GiftESP and antiDebuff._espGiftItems then
+            local gOut = Color3.new(math.min(1, gCustomCol.R + 0.35), math.min(1, gCustomCol.G + 0.35), math.min(1, gCustomCol.B + 0.35))
+            for _, item in ipairs(antiDebuff._espGiftItems) do
+                if item and item.Parent then
+                    local hl = item:FindFirstChild("C4_GiftESP")
+                    if hl then hl.FillColor = gCustomCol; hl.OutlineColor = gOut end
+                    local bb = item:FindFirstChild("C4_GiftTag")
+                    local lbl = bb and bb:FindFirstChild("Lbl")
+                    if lbl then lbl.TextColor3 = gCustomCol end
+                end
+            end
+        end
+
+        local any2D = cfg.WraithBoxESP or cfg.WraithTracers
+            or cfg.PlayerBoxESP or cfg.PlayerTracers
+            or cfg.OrbBoxESP or cfg.OrbTracers
+            or cfg.ScrapBoxESP or cfg.ScrapTracers
+            or cfg.GiftBoxESP or cfg.GiftTracers
+        if not any2D then
             hideAllFrom(1)
             return
         end
-        if not wInfo or not wInfo.Part or not wInfo.Part.Parent then
-            hideAllFrom(1)
-            return
-        end
+
         local cam = workspace.CurrentCamera
         if not cam then
             hideAllFrom(1)
@@ -6694,57 +7484,111 @@ do
 
         local vp = cam.ViewportSize
         local originX, originY = vp.X * 0.5, vp.Y - 2
-        local root = wInfo.Part
-        local e = getEntry(1)
-        e.stroke.Color = col
-        e.line.BackgroundColor3 = col
-        local scrPos, onScreen = cam:WorldToViewportPoint(root.Position)
+        local camPos = cam.CFrame.Position
+        local nextIdx = 1
 
-        if cfg.WraithBoxESP and scrPos.Z > 0 and onScreen then
-            local dist = (cam.CFrame.Position - root.Position).Magnitude
-            local clamped = math.clamp(dist, 0, 100)
-            local bw = 246 + (41 - 246) * (clamped / 100)
-            local bh = 378 + (63 - 378) * (clamped / 100)
-            if dist > 100 then
-                local farScale = math.clamp(100 / dist, 0.48, 1)
-                bw = math.max(20, bw * farScale)
-                bh = math.max(30, bh * farScale)
-            end
-            e.box.Position = UDim2.fromOffset(scrPos.X, scrPos.Y)
-            e.box.Size = UDim2.fromOffset(bw, bh)
-            e.box.Visible = true
-        else
-            e.box.Visible = false
-        end
+        local function renderTarget2D(pos, showBox, showTracer, col, baseW, baseH, minW, minH)
+            if not showBox and not showTracer then return end
+            local scrPos, onScreen = cam:WorldToViewportPoint(pos)
+            local drawBox = showBox and scrPos.Z > 0 and onScreen
+            if not drawBox and not showTracer then return end
 
-        if cfg.WraithTracers then
-            local tx, ty
-            if scrPos.Z > 0 then
-                tx = math.clamp(scrPos.X, 2, vp.X - 2)
-                ty = math.clamp(scrPos.Y, 2, vp.Y - 2)
+            local e = getEntry(nextIdx)
+            nextIdx += 1
+            e.stroke.Color = col
+            e.line.BackgroundColor3 = col
+
+            if drawBox then
+                local dist = (camPos - pos).Magnitude
+                local clamped = math.clamp(dist, 0, 100)
+                local farScale = dist > 100 and math.clamp(100 / dist, 0.48, 1) or 1
+                local bw = (baseW + (minW - baseW) * (clamped / 100)) * farScale
+                local bh = (baseH + (minH - baseH) * (clamped / 100)) * farScale
+                e.box.Position = UDim2.fromOffset(scrPos.X, scrPos.Y)
+                e.box.Size = UDim2.fromOffset(math.max(12, bw), math.max(12, bh))
+                e.box.Visible = true
             else
-                local rel = cam.CFrame:PointToObjectSpace(root.Position)
-                local dx2, dy2 = rel.X, -rel.Y
-                local len2 = math.sqrt(dx2 * dx2 + dy2 * dy2)
-                if len2 < 1e-4 then
-                    dx2, dy2, len2 = 0, 1, 1
-                end
-                local nx, ny = dx2 / len2, dy2 / len2
-                local edgeScale = math.max(vp.X, vp.Y)
-                tx = math.clamp(vp.X * 0.5 + nx * edgeScale, 2, vp.X - 2)
-                ty = math.clamp(vp.Y * 0.5 + ny * edgeScale, 2, vp.Y - 2)
+                e.box.Visible = false
             end
-            local dx = tx - originX
-            local dy = ty - originY
-            local dist2d = math.sqrt(dx * dx + dy * dy)
-            e.line.Position = UDim2.fromOffset((originX + tx) * 0.5, (originY + ty) * 0.5)
-            e.line.Size = UDim2.fromOffset(math.max(1, dist2d), 1.6)
-            e.line.Rotation = math.deg(math.atan2(dy, dx))
-            e.line.Visible = true
-        else
-            e.line.Visible = false
+
+            if showTracer then
+                local tx, ty
+                if scrPos.Z > 0 then
+                    tx = math.clamp(scrPos.X, 2, vp.X - 2)
+                    ty = math.clamp(scrPos.Y, 2, vp.Y - 2)
+                else
+                    local rel = cam.CFrame:PointToObjectSpace(pos)
+                    local dx2, dy2 = rel.X, -rel.Y
+                    local len2 = math.sqrt(dx2 * dx2 + dy2 * dy2)
+                    if len2 < 1e-4 then
+                        dx2, dy2, len2 = 0, 1, 1
+                    end
+                    local nx, ny = dx2 / len2, dy2 / len2
+                    local edgeScale = math.max(vp.X, vp.Y)
+                    tx = math.clamp(vp.X * 0.5 + nx * edgeScale, 2, vp.X - 2)
+                    ty = math.clamp(vp.Y * 0.5 + ny * edgeScale, 2, vp.Y - 2)
+                end
+                local dx = tx - originX
+                local dy = ty - originY
+                local dist2d = math.sqrt(dx * dx + dy * dy)
+                e.line.Position = UDim2.fromOffset((originX + tx) * 0.5, (originY + ty) * 0.5)
+                e.line.Size = UDim2.fromOffset(math.max(1, dist2d), 1.6)
+                e.line.Rotation = math.deg(math.atan2(dy, dx))
+                e.line.Visible = true
+            else
+                e.line.Visible = false
+            end
         end
-        hideAllFrom(2)
+
+        if (cfg.WraithBoxESP or cfg.WraithTracers) and wInfo and wInfo.Part and wInfo.Part.Parent then
+            renderTarget2D(wInfo.Part.Position, cfg.WraithBoxESP, cfg.WraithTracers, wCol, 246, 378, 41, 63)
+        end
+
+        if cfg.PlayerBoxESP or cfg.PlayerTracers then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= lp and p.Character then
+                    local prt = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Torso") or p.Character:FindFirstChild("Head")
+                    if prt then
+                        renderTarget2D(prt.Position, cfg.PlayerBoxESP, cfg.PlayerTracers, pCol, 210, 320, 34, 52)
+                    end
+                end
+            end
+        end
+
+        if cfg.OrbBoxESP or cfg.OrbTracers then
+            for orb, _ in pairs(orbCache) do
+                if orb and orb.Parent and orb:IsDescendantOf(workspace) then
+                    local bp = orb:IsA("BasePart") and orb or orb.PrimaryPart or orb:FindFirstChildWhichIsA("BasePart", true)
+                    if bp then
+                        renderTarget2D(bp.Position, cfg.OrbBoxESP, cfg.OrbTracers, oCol, 120, 120, 18, 18)
+                    end
+                end
+            end
+        end
+
+        if (cfg.GiftBoxESP or cfg.GiftTracers) and antiDebuff._espGiftItems then
+            for _, item in ipairs(antiDebuff._espGiftItems) do
+                if item and item.Parent and item:IsDescendantOf(workspace) then
+                    local bp = item:IsA("BasePart") and item or item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
+                    if bp then
+                        renderTarget2D(bp.Position, cfg.GiftBoxESP, cfg.GiftTracers, antiDebuff.resolveGiftColor(item, gCustomCol), 120, 120, 18, 18)
+                    end
+                end
+            end
+        end
+
+        if (cfg.ScrapBoxESP or cfg.ScrapTracers) and antiDebuff._espScrapItems then
+            for _, item in ipairs(antiDebuff._espScrapItems) do
+                if item and item.Parent and item:IsDescendantOf(workspace) then
+                    local bp = item:IsA("BasePart") and item or item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
+                    if bp then
+                        renderTarget2D(bp.Position, cfg.ScrapBoxESP, cfg.ScrapTracers, sCol, 100, 100, 15, 15)
+                    end
+                end
+            end
+        end
+
+        hideAllFrom(nextIdx)
     end))
 end
 
@@ -6786,6 +7630,9 @@ getgenv()._Wraith_Cleanup = function()
     restoreAllWeaponMods()
     clearTPWarnings()
     clearOrbESP()
+    if antiDebuff.clearScrapESP then antiDebuff.clearScrapESP() end
+    if antiDebuff.clearGiftESP then antiDebuff.clearGiftESP() end
+    if antiDebuff.clearPlayerESP then antiDebuff.clearPlayerESP() end
     table.clear(orbCache)
     for _, item in ipairs(getAllScrapAndLootItems()) do
         local ghl = item:FindFirstChild("C4_GiftESP")
@@ -6826,6 +7673,9 @@ getgenv()._Wraith_Cleanup = function()
     if DarkeyeMod and getgenv()._Wraith_OrigDarkeyeUpdate then DarkeyeMod.update = getgenv()._Wraith_OrigDarkeyeUpdate end
     if ConfigsMod and getgenv()._Wraith_OrigGetCfgVal then ConfigsMod.getConfigValue = getgenv()._Wraith_OrigGetCfgVal end
     if antiDebuff.cleanup then pcall(antiDebuff.cleanup) end
+    if antiDebuff.sendPresenceBeacon then
+        task.spawn(pcall, antiDebuff.sendPresenceBeacon, true)
+    end
     if RangedMod and getgenv()._Wraith_OrigReload then RangedMod.Reload = getgenv()._Wraith_OrigReload end
     if RangedMod and getgenv()._Wraith_OrigFire then RangedMod.Fire = getgenv()._Wraith_OrigFire end
     if RangedMod and getgenv()._Wraith_OrigRangedUnequip then RangedMod.Unequip = getgenv()._Wraith_OrigRangedUnequip end
@@ -6852,4 +7702,4 @@ Library:OnUnload(function()
     end
 end)
 
-print("[c4] Puzish Hub v8.0 loaded | Adonis patched=" .. tostring(getgenv()._Wraith_AdonisPatched) .. " | MenuKeybind=" .. tostring(Options.MenuKeybind and Options.MenuKeybind.Value))
+print("[c4] Puzish Hub v8.4 loaded | Adonis patched=" .. tostring(getgenv()._Wraith_AdonisPatched) .. " | MenuKeybind=" .. tostring(Options.MenuKeybind and Options.MenuKeybind.Value))
