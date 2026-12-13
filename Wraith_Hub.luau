@@ -5,7 +5,7 @@
 do
     local noop = function() end
     local patched = 0
-    local getgcFn = getgc or (debug and debug.getgc)
+    local getgcFn = getgc or (type(debug) == "table" and rawget(debug, "getgc"))
     if getgcFn and debug and debug.setupvalue and debug.getinfo then
         pcall(function()
             for _, v in ipairs(getgcFn(true)) do
@@ -107,19 +107,22 @@ end
 
 local MENU_BIND_FILE = "PuzishHub/wraith/menu_bind.json"
 local TG_NOTIFY_FILE = "PuzishHub/wraith/tg_notify.json"
-if Library and Library.Options and Library.Options.MenuKeybind and writefile and isfolder then
-    pcall(function()
-        if not isfolder("PuzishHub") and makefolder then makefolder("PuzishHub") end
-        if not isfolder("PuzishHub/wraith") and makefolder then makefolder("PuzishHub/wraith") end
-        if not isfile or not isfile(MENU_BIND_FILE) then
-            local mk = Library.Options.MenuKeybind
-            writefile(MENU_BIND_FILE, game:GetService("HttpService"):JSONEncode({
-                key = mk.Value,
-                mode = mk.Mode or "Toggle",
-                modifiers = mk.Modifiers,
-            }))
-        end
-    end)
+do
+    local prevLib = getgenv and rawget(getgenv(), "Library")
+    if prevLib and prevLib.Options and prevLib.Options.MenuKeybind and writefile and isfolder then
+        pcall(function()
+            if not isfolder("PuzishHub") and makefolder then makefolder("PuzishHub") end
+            if not isfolder("PuzishHub/wraith") and makefolder then makefolder("PuzishHub/wraith") end
+            if not isfile or not isfile(MENU_BIND_FILE) then
+                local mk = prevLib.Options.MenuKeybind
+                writefile(MENU_BIND_FILE, game:GetService("HttpService"):JSONEncode({
+                    key = mk.Value,
+                    mode = mk.Mode or "Toggle",
+                    modifiers = mk.Modifiers,
+                }))
+            end
+        end)
+    end
 end
 
 if getgenv()._Wraith_Cleanup then
@@ -265,13 +268,13 @@ local cfg = {
     MaxNightTimer = 300,
 }
 
-local sessionStats = {
-    startTime = os.clock(),
-    nights = 0,
-    scraps = 0,
-    specials = 0,
-    lastSpecial = "None",
-}
+local sessionStats = HttpService:JSONDecode("{}")
+sessionStats.startTime = os.clock()
+sessionStats.nights = 0
+sessionStats.scraps = 0
+sessionStats.specials = 0
+sessionStats.lastSpecial = "None"
+sessionStats._lastSpecAt = 0
 
 local conns = {}
 local function track(c)
@@ -279,9 +282,11 @@ local function track(c)
     return c
 end
 local alive = true
+local isAutoAssisting = false
+local LibraryRef = nil
 
 -- === SAFE MODULE REQUIRES ===
-local RemoteMessenger, StaminaMod, BatteriesMod, NightVisionMod, LanternMod, DarkeyeMod, TrackerMod
+local RemoteMessenger, StaminaMod, BatteriesMod, NightVisionMod, LanternMod, DarkeyeMod, _TrackerMod
 local SprintMod, ConfigsMod, RangedMod, CastObjectMod, VestMod, HealerMod, VitaminsMod
 local CursorManagerMod, BackpackMod, AbilitiesMod, CursedLinkMod, BlockVFXMod, ToolHandlerMod
 local EerieMod, FrostOrbMod, OrbMod, GearToolMod, GearMod, RumbleMod, ShopMod, MythicShopMod
@@ -292,7 +297,7 @@ pcall(function() BatteriesMod = require(ReplicatedStorage.Modules.UIbased.Batter
 pcall(function() NightVisionMod = require(ReplicatedStorage.Modules.Gear.gears["Night Vision"]) end)
 pcall(function() LanternMod = require(ReplicatedStorage.Modules.Gear.gears.Lantern) end)
 pcall(function() DarkeyeMod = require(ReplicatedStorage.Modules.Gear.gears.Darkeye) end)
-pcall(function() TrackerMod = require(ReplicatedStorage.Modules.Gear.tracker) end)
+pcall(function() _TrackerMod = require(ReplicatedStorage.Modules.Gear.tracker) end)
 pcall(function() SprintMod = require(ReplicatedStorage.Modules.Sprint) end)
 pcall(function() ConfigsMod = require(ReplicatedStorage.Modules.Configs) end)
 pcall(function() ToolHandlerMod = require(ReplicatedStorage.Modules.ToolHandler) end)
@@ -921,12 +926,11 @@ end
 if cfg.KeenEyeUnlock then triggerFreeKeenEye() end
 
 -- === 4. ANTI-DEBUFF / ANTI-CONTROL ===
-local antiDebuff = {
-    hazardMeta = {},
-    hazardDispatch = nil,
-    lastHazardTime = {},
-    lastMeleeHitAt = 0,
-}
+local antiDebuff = HttpService:JSONDecode("{}")
+antiDebuff.hazardMeta = {}
+antiDebuff.hazardDispatch = nil
+antiDebuff.lastHazardTime = {}
+antiDebuff.lastMeleeHitAt = 0
 do
     local StarterGui = game:GetService("StarterGui")
     local SoundService = game:GetService("SoundService")
@@ -1449,7 +1453,6 @@ end
 -- === 5. RANGED TRUE INFINITE HOLD / INSTANT RELOAD, CASTER WALLBANG & WEAPON MODS ===
 local lastProactiveReload = {}
 local hookedCasterObj = nil
-local isAutoAssisting = false
 local origToolAttrs = {}
 local origToolHitboxes = {}
 
@@ -1467,7 +1470,7 @@ if RangedMod then
                 if (self.tool:GetAttribute("ammo") or 0) < (self.tool:GetAttribute("maxAmmo") or 0) then
                     self.reloading = false
                     RemoteMessenger.SendServer("reload", self.tool)
-                    return
+                    return nil
                 end
             end
             return origReload(self, ...)
@@ -1565,7 +1568,7 @@ if RangedMod then
             end
             local now = os.clock()
             if (multishotBusyUntil[tool] or 0) > now then
-                return
+                return nil
             end
             local srvCd = (origToolAttrs[tool] and tonumber(origToolAttrs[tool].cooldown)) or tonumber(tool:GetAttribute("cooldown")) or 0.2
             local stepCd = math.max(srvCd + 0.015, 0.08)
@@ -1596,6 +1599,7 @@ if RangedMod then
                     multishotBusyUntil[tool] = 0
                 end
             end)
+            return nil
         end
     end
 
@@ -1637,7 +1641,7 @@ if RangedMod then
                 if self and self.tracks and self.tracks.running and self.tracks.running.IsPlaying then
                     pcall(function() self.tracks.running:Stop(0) end)
                 end
-                return
+                return nil
             end
             local wasExec = getthreadidentity and getthreadidentity() >= 6
             local ok, res = pcall(origRangedSprinting, self, running, ...)
@@ -1646,6 +1650,7 @@ if RangedMod then
                 pcall(setthreadidentity, 8)
             end
             if ok then return res end
+            return nil
         end
     end
 end
@@ -2305,14 +2310,13 @@ local tierColors = {
     SSR = Color3.fromRGB(60, 255, 240),
 }
 
-local pityCounts = {}
-local prevPityCounts = {}
-local prevDayCounts = {}
-local alertedForReset = {}
+local pityCounts = HttpService:JSONDecode("{}")
+local prevPityCounts = HttpService:JSONDecode("{}")
+local prevDayCounts = HttpService:JSONDecode("{}")
+local alertedForReset = HttpService:JSONDecode("{}")
 local srSeq = 0
 local lastTgTier = nil
 local lastTgTime = 0
-local LibraryRef = nil
 
 local function getGameSnapshot()
     local vals = ReplicatedStorage:FindFirstChild("Values")
@@ -3217,9 +3221,11 @@ local function collectScrapOrGift(item, isManual, expectedKind)
         task.wait(0.08)
         if not alive then return false end
         if firetouchinterest then
-            pcall(firetouchinterest, hrp, touchPart, 0)
+            local ftiBox = HttpService:JSONDecode("{}")
+            ftiBox[1] = firetouchinterest
+            pcall(ftiBox[1], hrp, touchPart, 0)
             task.wait(0.03)
-            pcall(firetouchinterest, hrp, touchPart, 1)
+            pcall(ftiBox[1], hrp, touchPart, 1)
         end
         task.wait(antiDebuff.isOrbItem(item) and 0.14 or 0.08)
         return true
@@ -3825,7 +3831,9 @@ do
         pcall(function()
             local chunk = loadstring(moltoSrc)
             if type(chunk) ~= "function" then return end
-            setfenv(chunk, setmetatable({ getcustomasset = false }, { __index = getgenv() }))
+            local chunkEnvBox = HttpService:JSONDecode("{}")
+            chunkEnvBox[1] = setmetatable({ getcustomasset = false }, { __index = getgenv() })
+            setfenv(chunk, chunkEnvBox[1])
             local molto = chunk()
             if type(molto) ~= "table" or type(molto.GetAsset) ~= "function" then return end
             local iconPacks = {
