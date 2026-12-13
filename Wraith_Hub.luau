@@ -2161,7 +2161,7 @@ do
     end
 end
 
--- === 6. SPRINT HOOK FOR SMOOTH WALKSPEED SLIDER (1..200) & AUTO-ASSIST WALK LOCK ===
+-- === 6. SPRINT HOOK FOR SMOOTH WALKSPEED SLIDER (1..300) & AUTO-ASSIST WALK LOCK ===
 local assistSuppressSpeed = false
 if SprintMod and type(SprintMod.getOriginalSpeed) == "function" then
     if not getgenv()._Wraith_OrigGetSpeed then
@@ -4479,7 +4479,7 @@ end
 do
 local gbMove = Tabs.Scraps:AddRightGroupbox("Movement", "ph:sneaker-move")
 gbMove:AddToggle("Fly", { Text = "Fly", Tooltip = "Free flight using WASD + Space / Ctrl", Default = cfg.Fly, Callback = function(v) cfg.Fly = v; setFlyState(v) end })
-gbMove:AddSlider("FlySpeed", { Text = "Fly Speed", Tooltip = "Flight speed", Default = cfg.FlySpeed, Min = 10, Max = 200, Rounding = 0, Callback = function(v) cfg.FlySpeed = v end })
+gbMove:AddSlider("FlySpeed", { Text = "Fly Speed", Tooltip = "Flight speed (10-300)", Default = cfg.FlySpeed, Min = 10, Max = 300, Rounding = 0, Callback = function(v) cfg.FlySpeed = v end })
 gbMove:AddToggle("Noclip", { Text = "Noclip", Tooltip = "Walk through walls and objects", Default = cfg.Noclip, Callback = function(v) cfg.Noclip = v; setNoclipState(v) end })
 gbMove:AddToggle("InfJump", { Text = "Infinite Jump", Tooltip = "Unlimited mid-air jumps", Default = cfg.InfJump, Callback = function(v) cfg.InfJump = v end })
 gbMove:AddToggle("ClickTP", { Text = "ClickTP (Ctrl+LMB)", Tooltip = "Teleport to cursor while holding Ctrl", Default = cfg.ClickTP, Callback = function(v) cfg.ClickTP = v end })
@@ -4488,7 +4488,7 @@ gbMove:AddToggle("SpeedEnabled", { Text = "WalkSpeed", Tooltip = "Enable custom 
     local _, hum = getChar()
     if hum and not v then hum.WalkSpeed = 16 end
 end })
-gbMove:AddSlider("WalkSpeed", { Text = "Speed Value", Tooltip = "Walk speed value (1-200)", Default = cfg.WalkSpeed, Min = 1, Max = 200, Rounding = 0, Callback = function(v)
+gbMove:AddSlider("WalkSpeed", { Text = "Speed Value", Tooltip = "Walk speed value (1-300)", Default = cfg.WalkSpeed, Min = 1, Max = 300, Rounding = 0, Callback = function(v)
     cfg.WalkSpeed = v
     local _, hum = getChar()
     if hum and cfg.SpeedEnabled then hum.WalkSpeed = v end
@@ -5659,12 +5659,12 @@ do
                             title = "Movement",
                             items = {
                                 { kind = "toggle", id = "Fly", text = "Fly" },
-                                { kind = "slider", id = "FlySpeed", text = "Fly Speed", min = 10, max = 200, round = 0 },
+                                { kind = "slider", id = "FlySpeed", text = "Fly Speed", min = 10, max = 300, round = 0 },
                                 { kind = "toggle", id = "Noclip", text = "Noclip" },
                                 { kind = "toggle", id = "InfJump", text = "Infinite Jump" },
                                 { kind = "toggle", id = "ClickTP", text = "ClickTP (Ctrl+LMB)" },
                                 { kind = "toggle", id = "SpeedEnabled", text = "WalkSpeed" },
-                                { kind = "slider", id = "WalkSpeed", text = "Speed Value", min = 1, max = 200, round = 0 },
+                                { kind = "slider", id = "WalkSpeed", text = "Speed Value", min = 1, max = 300, round = 0 },
                                 { kind = "toggle", id = "JumpEnabled", text = "JumpPower" },
                                 { kind = "slider", id = "JumpPower", text = "Jump Value", min = 1, max = 200, round = 0 },
                             },
