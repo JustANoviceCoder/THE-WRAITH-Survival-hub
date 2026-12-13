@@ -3899,7 +3899,7 @@ do
     end
 end
 
-local hubIconUrl = uiRepo .. "ui/hub_icon.jpg"
+local hubIconUrl = uiRepo .. "ui/hub_icon.png"
 local hubIconResolved = "ph:ghost"
 pcall(function()
     if Library.GetCustomIcon and Library:GetCustomIcon(hubIconUrl) then
