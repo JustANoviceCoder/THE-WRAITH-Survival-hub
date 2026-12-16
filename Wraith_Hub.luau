@@ -169,6 +169,7 @@ local cfg = {
     MeleeRange = 150,
     MeleeAutoEquip = false,
     MeleeMultiSwap = false,
+    MeleeMultiSwapWeapons = {},
     FastMelee = false,
     AutoEvade = false,
     AutoEvadeDist = 100,
@@ -1854,6 +1855,69 @@ do
         return cachedPingMs
     end
 
+    antiDebuff.MULTI_WEAPON_LIST = {
+        "Stone Sword",
+        "Mark XIX",
+        "Stun Stick",
+        "Bat",
+        "Iron Sword",
+        "Anguisher",
+        "Upgraded Stun Stick",
+        "Stone Axe",
+        "Prototype Stun Stick",
+        "Battle Axe",
+        "Boost Bar",
+        "Diamond Sword",
+        "M1 Garand",
+        "Pekka's Sword",
+        "MP40",
+        "Plasma Sword",
+        "Emerald Axe",
+        "Blessed Stun Stick",
+        "Slayer",
+        "Electrified Blade",
+        "Void Seeker",
+        "Upgraded Boost Bar",
+        "Vaporsword",
+        "Enhanced Plasma Sword",
+        "Illumina",
+        "Omega Boost Bar",
+        "Banhammer",
+        "Great Sword",
+        "Upgraded Omega Boost Bar",
+        "Molten Axe",
+        "DARKH3ART",
+        "D00MBR1NG3R",
+        "B.50",
+        "ILLUM1NATING_H3ART",
+        "[REDACTED] Claws",
+        "Omega Banhammer",
+        "AMPUTATOR",
+    }
+
+    local function hasMultiWeaponSelection()
+        local sel = cfg.MeleeMultiSwapWeapons
+        if type(sel) ~= "table" then return false end
+        for _, on in pairs(sel) do
+            if on == true then return true end
+        end
+        return false
+    end
+
+    local function isMultiWeaponSelected(t)
+        if not t then return false end
+        local sel = cfg.MeleeMultiSwapWeapons
+        if type(sel) ~= "table" then return false end
+        if sel[t.Name] == true then return true end
+        local nl = string.lower(tostring(t.Name or ""))
+        for k, on in pairs(sel) do
+            if on == true and string.lower(tostring(k)) == nl then
+                return true
+            end
+        end
+        return false
+    end
+
     local function isMeleeTool(t)
         return t and t:IsA("Tool") and (t:GetAttribute("id") == "Melee" or t:FindFirstChild("Hitbox") ~= nil)
     end
@@ -2022,9 +2086,46 @@ do
         local isMelee = isMeleeTool(equippedTool)
 
         if wantInteract and not isAutoAssisting and not antiDebuff.rangedBotActive and not char:GetAttribute("Healing") then
+            local customMulti = hasMultiWeaponSelection()
             if cfg.MeleeMultiSwap and isMelee and equippedTool and equippedTool.Parent == char then
                 local melees, bestDmg = collectSortedMelees(char)
-                if #melees > 1 then
+                if customMulti then
+                    local selectedMelees = {}
+                    for _, entry in ipairs(melees) do
+                        if isMultiWeaponSelected(entry.Tool) then
+                            table.insert(selectedMelees, entry)
+                        end
+                    end
+                    local curAllowed = isMultiWeaponSelected(equippedTool)
+                    if #selectedMelees > 0 and ((not curAllowed) or #selectedMelees > 1) then
+                        local curHitAt = lastToolHitAt[equippedTool] or 0
+                        local curCd = getServerSwingCooldown(equippedTool)
+                        local interval = 1 / math.clamp(rate, 0.01, 750)
+                        local needSwap = (not curAllowed) or (curHitAt > 0 and (now - curHitAt) < curCd and (now - antiDebuff.lastMeleeHitAt) >= (interval - 0.06))
+                        if needSwap and (now - lastEquipCallAt) >= 0.09 then
+                            local bestCand, bestReadyAge = nil, -1
+                            for _, entry in ipairs(selectedMelees) do
+                                local mt = entry.Tool
+                                if mt ~= equippedTool then
+                                    local age = now - (lastToolHitAt[mt] or 0)
+                                    local mCd = getServerSwingCooldown(mt)
+                                    if age >= mCd then
+                                        bestCand = mt
+                                        break
+                                    elseif age > bestReadyAge then
+                                        bestReadyAge = age
+                                        bestCand = mt
+                                    end
+                                end
+                            end
+                            if bestCand and bestCand.Parent == lp:FindFirstChild("Backpack") then
+                                lastEquipCallAt = now
+                                pcall(function() hum:EquipTool(bestCand) end)
+                                return
+                            end
+                        end
+                    end
+                elseif #melees > 1 then
                     local curHitAt = lastToolHitAt[equippedTool] or 0
                     local curCd = getServerSwingCooldown(equippedTool)
                     local interval = 1 / math.clamp(rate, 0.01, 750)
@@ -2054,7 +2155,18 @@ do
                 end
             elseif not isMelee and cfg.MeleeAutoEquip then
                 local melees = collectSortedMelees(char)
-                local bestMelee = melees[1] and melees[1].Tool or nil
+                local bestMelee = nil
+                if cfg.MeleeMultiSwap and customMulti then
+                    for _, entry in ipairs(melees) do
+                        if isMultiWeaponSelected(entry.Tool) then
+                            bestMelee = entry.Tool
+                            break
+                        end
+                    end
+                end
+                if not bestMelee then
+                    bestMelee = melees[1] and melees[1].Tool or nil
+                end
                 if bestMelee and (now - lastEquipCallAt) >= 0.09 then
                     lastEquipCallAt = now
                     pcall(function() hum:EquipTool(bestMelee) end)
@@ -4386,7 +4498,30 @@ gbMelee:AddSlider("MeleeRange", {
     end,
 })
 gbMelee:AddToggle("MeleeAutoEquip", { Text = "Auto-Equip Melee", Tooltip = "Automatically equips best melee when target is nearby", Default = cfg.MeleeAutoEquip, Callback = function(v) cfg.MeleeAutoEquip = v end })
-gbMelee:AddToggle("MeleeMultiSwap", { Text = "Multi-Melee Swap", Tooltip = "Cycles strong melee tools to bypass Swingrate cooldown", Default = cfg.MeleeMultiSwap, Callback = function(v) cfg.MeleeMultiSwap = v end })
+gbMelee:AddToggle("MeleeMultiSwap", { Text = "Multi-Melee Swap", Tooltip = "Cycles selected or strong melee tools to bypass Swingrate cooldown", Default = cfg.MeleeMultiSwap, Callback = function(v) cfg.MeleeMultiSwap = v end })
+gbMelee:AddDropdown("MeleeMultiSwapWeapons", {
+    Values = antiDebuff.MULTI_WEAPON_LIST,
+    Default = {},
+    Multi = true,
+    AllowNull = true,
+    Searchable = true,
+    MaxVisibleDropdownItems = 12,
+    Text = "Multi-Melee Weapons",
+    Tooltip = "Search and choose weapons for Multi-Melee Swap (Stone Sword -> AMPUTATOR; empty = auto strong melees; saved in config)",
+    Callback = function(v)
+        local nextMap = {}
+        if type(v) == "table" then
+            for k, on in pairs(v) do
+                if on == true then
+                    nextMap[tostring(k)] = true
+                elseif type(on) == "string" then
+                    nextMap[on] = true
+                end
+            end
+        end
+        cfg.MeleeMultiSwapWeapons = nextMap
+    end,
+})
 gbMelee:AddToggle("FastMelee", { Text = "Fast Melee", Tooltip = "0 CD, 4x swing speed, 0 stamina & 50x hitbox + DmgPoints", Default = cfg.FastMelee, Callback = function(v) cfg.FastMelee = v; updateWeaponMods() end })
 gbMelee:AddToggle("AutoEvade", { Text = "Auto-Evade Wraith", Tooltip = "Dashes 105m away when boss gets close", Default = cfg.AutoEvade, Callback = function(v) cfg.AutoEvade = v end })
 gbMelee:AddSlider("AutoEvadeDist", { Text = "Evade Trigger (m)", Tooltip = "Auto-Evade activation radius", Default = cfg.AutoEvadeDist, Min = 15, Max = 200, Rounding = 0, Callback = function(v) cfg.AutoEvadeDist = v end })
