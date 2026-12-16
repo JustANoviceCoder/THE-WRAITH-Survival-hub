@@ -170,6 +170,7 @@ local cfg = {
     MeleeAutoEquip = false,
     MeleeMultiSwap = false,
     MeleeMultiSwapWeapons = {},
+    AutoStunHumanoidPSR = false,
     FastMelee = false,
     AutoEvade = false,
     AutoEvadeDist = 100,
@@ -1949,12 +1950,283 @@ do
         return list, bestDmg
     end
 
+    antiDebuff.psrStunBusy = false
+
+    local psrTrackedMode = nil
+    local psrHitDoneForMode = false
+    local psrEquipAt = 0
+    local psrEquipReadyAt = 0
+    local psrRestoreTool = nil
+    local psrLastStatusText = ""
+    local psrLastStatusAt = 0
+    local psrCurModeText = "RESET"
+    local psrCurRoundText = "?"
+    local psrCurStateText = "OFF"
+
+    local function syncPsrStatusLabel(force)
+        local now = os.clock()
+        if not force and (now - psrLastStatusAt) < 0.25 then return end
+        local txt = string.format("Mode: %s | Round: %s | PSR: %s", psrCurModeText, psrCurRoundText, psrCurStateText)
+        if not force and txt == psrLastStatusText then return end
+        psrLastStatusText = txt
+        psrLastStatusAt = now
+        if antiDebuff.setPsrStatusText then
+            antiDebuff.setPsrStatusText(txt)
+        end
+    end
+
+    local function readLiveModeAndRound()
+        local vals = ReplicatedStorage:FindFirstChild("Values")
+        local cmAttr = workspace:GetAttribute("currentMode")
+        local cmObj = vals and vals:FindFirstChild("currentMode")
+        local cmObjName = (cmObj and cmObj.Value and cmObj.Value.Name) or nil
+        local modeRaw = (cmAttr ~= nil and tostring(cmAttr) ~= "" and tostring(cmAttr))
+            or (cmObjName ~= nil and tostring(cmObjName) ~= "" and tostring(cmObjName))
+            or "RESET"
+        local phaseRaw = tostring(workspace:GetAttribute("Time") or "?")
+        return modeRaw, phaseRaw, vals
+    end
+
+    local function findBlessedStunStick(char)
+        local function isStick(t)
+            return t and t:IsA("Tool") and string.lower(tostring(t.Name or "")) == "blessed stun stick"
+        end
+        if char then
+            for _, c in ipairs(char:GetChildren()) do
+                if isStick(c) then return c end
+            end
+        end
+        local bp = lp:FindFirstChild("Backpack")
+        if bp then
+            for _, c in ipairs(bp:GetChildren()) do
+                if isStick(c) then return c end
+            end
+        end
+        return nil
+    end
+
+    local function findHumanoidPsrTarget(modeUpper, vals)
+        local isHumanoidMode = (string.find(modeUpper, "HUMANOID", 1, true) ~= nil)
+        if modeUpper == "" or modeUpper == "RESET" then
+            return nil, isHumanoidMode
+        end
+        local monsters = getMonsters()
+        if #monsters == 0 then
+            return nil, isHumanoidMode
+        end
+        for _, info in ipairs(monsters) do
+            local m = info.Model
+            local hay = string.lower(tostring(m.Name or "") .. " " .. tostring(m:GetAttribute("Team") or "") .. " " .. tostring(m:GetAttribute("Name") or ""))
+            if string.find(hay, "humanoid", 1, true) ~= nil then
+                return info, true
+            end
+        end
+        if isHumanoidMode then
+            local wObj = vals and vals:FindFirstChild("Wraith")
+            local wModel = wObj and wObj.Value
+            if wModel then
+                for _, info in ipairs(monsters) do
+                    if info.Model == wModel then
+                        return info, true
+                    end
+                end
+            end
+            return monsters[1], true
+        end
+        return nil, false
+    end
+
+    local function getDirectHitPartAndDist(info, hrp)
+        local bestPart = info.Head or info.Part
+        local bestTier = -1
+        local bestDist = math.huge
+        local minSurfDist = math.huge
+        local function checkP(p)
+            if not p or not p:IsA("BasePart") then return end
+            local cDist = (p.Position - hrp.Position).Magnitude
+            local halfRad = math.max(p.Size.X, p.Size.Y, p.Size.Z) * 0.5
+            local sDist = math.max(0, cDist - halfRad)
+            if sDist < minSurfDist then minSurfDist = sDist end
+            local onModel = (p.Parent == info.Model)
+            local hasLimb = CollectionService:HasTag(p, "Limbs")
+            local tier = 0
+            if onModel and hasLimb and p.Name ~= "HumanoidRootPart" then
+                tier = 4
+            elseif onModel and p.Name ~= "HumanoidRootPart" and (p.Name == "Head" or p.Name == "Torso" or p.Name == "UpperTorso" or p.Name == "LowerTorso" or string.find(p.Name, "Arm") ~= nil or string.find(p.Name, "Leg") ~= nil) then
+                tier = 3
+            elseif hasLimb then
+                tier = 2
+            elseif onModel then
+                tier = 1
+            end
+            if tier > bestTier or (tier == bestTier and cDist < bestDist) then
+                bestTier = tier
+                bestDist = cDist
+                bestPart = p
+            end
+        end
+        checkP(info.Head)
+        for _, desc in ipairs(info.Model:GetDescendants()) do
+            if desc:IsA("BasePart") then
+                checkP(desc)
+            end
+        end
+        checkP(info.Part)
+        return bestPart, minSurfDist
+    end
+
+    antiDebuff.stepHumanoidPSRStun = function(char, hum, hrp)
+        local modeRaw, phaseRaw, vals = readLiveModeAndRound()
+        local modeUpper = string.upper(modeRaw)
+        psrCurModeText = modeRaw
+        psrCurRoundText = phaseRaw
+
+        if psrTrackedMode ~= modeUpper then
+            psrTrackedMode = modeUpper
+            psrHitDoneForMode = false
+            psrEquipAt = 0
+            psrEquipReadyAt = 0
+            psrRestoreTool = nil
+            antiDebuff.psrStunBusy = false
+        end
+
+        if modeUpper == "RESET" or string.lower(phaseRaw) == "day" or string.lower(phaseRaw) == "dawn" then
+            psrHitDoneForMode = false
+            antiDebuff.psrStunBusy = false
+        end
+
+        if not cfg.AutoStunHumanoidPSR then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "OFF"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        if not RemoteMessenger or not hrp then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "No Remote"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        if psrHitDoneForMode then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "Hit Done (1/1)"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local targetInfo, matchedMode = findHumanoidPsrTarget(modeUpper, vals)
+        if not targetInfo then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = matchedMode and "Waiting Spawn" or "Idle"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local stick = findBlessedStunStick(char)
+        if not stick then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "No Blessed Stun Stick"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local hitPart, surfDist = getDirectHitPartAndDist(targetInfo, hrp)
+        if not hitPart or not hitPart.Parent then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "No HitPart"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local maxReach = math.max(tonumber(cfg.MeleeRange) or 150, 250)
+        if surfDist > maxReach then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = string.format("Too far (%.0fm)", surfDist)
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        if char:GetAttribute("Healing") then
+            antiDebuff.psrStunBusy = false
+            psrCurStateText = "Paused (Healing)"
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local now = os.clock()
+        antiDebuff.psrStunBusy = true
+        local curEq = char:FindFirstChildOfClass("Tool")
+        if curEq ~= stick then
+            if curEq and curEq ~= stick and not psrRestoreTool then
+                psrRestoreTool = curEq
+            end
+            if (now - psrEquipAt) >= 0.08 then
+                psrEquipAt = now
+                psrEquipReadyAt = now + 0.12
+                pcall(function() hum:EquipTool(stick) end)
+            end
+            psrCurStateText = "Equipping Stick..."
+            syncPsrStatusLabel(true)
+            return
+        end
+
+        if now < psrEquipReadyAt then
+            psrCurStateText = "Ready..."
+            syncPsrStatusLabel(false)
+            return
+        end
+
+        local swingName = (stick:FindFirstChild("Swing") and "Swing")
+            or (stick:FindFirstChild("Swing2") and "Swing2")
+            or (stick:FindFirstChild("Swing3") and "Swing3")
+            or "Swing"
+
+        if cfg.InfStamina and StaminaMod and StaminaMod.stamina then
+            StaminaMod.stamina.Value = 100
+        end
+
+        local okHit = pcall(function()
+            stick:SetAttribute("isSwinging", false)
+            RemoteMessenger.SendServer("beginSwing", stick, swingName)
+            RemoteMessenger.SendServer("resetMultiple", stick)
+            RemoteMessenger.SendServer("toolHit", stick, hitPart, hitPart.Position)
+            RemoteMessenger.SendServer("endSwing", stick)
+        end)
+
+        lastToolHitAt[stick] = now
+        psrHitDoneForMode = true
+        antiDebuff.psrStunBusy = false
+        psrCurStateText = okHit and "Stunned (1/1)" or "Hit Failed"
+        syncPsrStatusLabel(true)
+
+        local restoreT = psrRestoreTool
+        psrRestoreTool = nil
+        if restoreT and restoreT.Parent == lp:FindFirstChild("Backpack") then
+            task.delay(0.08, function()
+                if not alive or antiDebuff.psrStunBusy then return end
+                local c, h = getChar()
+                if c and h and h.Health > 0 and restoreT and restoreT.Parent == lp:FindFirstChild("Backpack") then
+                    pcall(function() h:EquipTool(restoreT) end)
+                end
+            end)
+        end
+
+        if okHit and LibraryRef then
+            local hasFF = targetInfo.Model and targetInfo.Model:FindFirstChildOfClass("ForceField") ~= nil
+            LibraryRef:Notify("PSR Humanoid: hit once with Blessed Stun Stick" .. (hasFF and " (through ForceField)!" or "!"), 3)
+        end
+    end
+
     antiDebuff.stepMeleeAura = function(char, hum, hrp)
         local equippedTool = char:FindFirstChildOfClass("Tool")
         if equippedTool ~= lastSeenHeld then
             lastSeenHeld = equippedTool
             toolReadyAt = os.clock() + 0.05
         end
+
+        if antiDebuff.psrStunBusy then return end
 
         if not cfg.MeleeAura or not RemoteMessenger or not hrp then return end
         local rate = tonumber(cfg.MeleeRate) or 0
@@ -4522,6 +4794,25 @@ gbMelee:AddDropdown("MeleeMultiSwapWeapons", {
         cfg.MeleeMultiSwapWeapons = nextMap
     end,
 })
+gbMelee:AddToggle("AutoStunHumanoidPSR", {
+    Text = "Auto Stun Humanoid (PSR)",
+    Tooltip = "Tracks current mode & round; hits spawned Humanoid once with Blessed Stun Stick ignoring ForceField until next mode",
+    Default = cfg.AutoStunHumanoidPSR,
+    Callback = function(v)
+        cfg.AutoStunHumanoidPSR = v
+        if not v then
+            antiDebuff.psrStunBusy = false
+        end
+    end,
+})
+local psrModeStatusLbl = gbMelee:AddLabel("Mode: ? | Round: ? | PSR: OFF", true)
+antiDebuff.setPsrStatusText = function(txt)
+    pcall(function()
+        if psrModeStatusLbl then
+            psrModeStatusLbl:SetText(txt)
+        end
+    end)
+end
 gbMelee:AddToggle("FastMelee", { Text = "Fast Melee", Tooltip = "0 CD, 4x swing speed, 0 stamina & 50x hitbox + DmgPoints", Default = cfg.FastMelee, Callback = function(v) cfg.FastMelee = v; updateWeaponMods() end })
 gbMelee:AddToggle("AutoEvade", { Text = "Auto-Evade Wraith", Tooltip = "Dashes 105m away when boss gets close", Default = cfg.AutoEvade, Callback = function(v) cfg.AutoEvade = v end })
 gbMelee:AddSlider("AutoEvadeDist", { Text = "Evade Trigger (m)", Tooltip = "Auto-Evade activation radius", Default = cfg.AutoEvadeDist, Min = 15, Max = 200, Rounding = 0, Callback = function(v) cfg.AutoEvadeDist = v end })
@@ -4951,7 +5242,7 @@ do
             "OrbESP", "OrbBoxESP", "OrbTracers", "OrbRGB",
             "AutoScraps", "AutoOrb", "AutoPutOrb", "AutoLoot",
             "AutoSkipDay", "AutoKillWraith", "AutoAssist", "AutoEvade", "FastMelee",
-            "Multishot", "SilentAim", "LuckHunter", "AutoOrbitWraith",
+            "Multishot", "SilentAim", "LuckHunter", "AutoOrbitWraith", "AutoStunHumanoidPSR",
         }
         for _, key in ipairs(stealthDisable) do
             if cfg[key] ~= nil then cfg[key] = false end
@@ -6310,6 +6601,10 @@ track(RunService.Heartbeat:Connect(function()
             jcd.Disabled = cfg.NoJumpCD
         end
 
+        if antiDebuff.stepHumanoidPSRStun then
+            antiDebuff.stepHumanoidPSRStun(char, hum, hrp)
+        end
+
         if antiDebuff.stepAutoKillWraith then
             antiDebuff.stepAutoKillWraith(char, hum)
         end
@@ -6829,6 +7124,10 @@ do
     local lastKillShotAt = 0
 
     antiDebuff.stepAutoKillWraith = function(char, hum)
+        if antiDebuff.psrStunBusy then
+            antiDebuff.rangedBotActive = false
+            return
+        end
         if not cfg.AutoKillWraith or not RangedMod or type(RangedMod.Fire) ~= "function" then
             if not cfg.AutoAssist then
                 antiDebuff.rangedBotActive = false
@@ -7017,6 +7316,7 @@ do
 
         isAutoAssisting = false
         antiDebuff.rangedBotActive = false
+        antiDebuff.psrStunBusy = false
         assistSuppressSpeed = false
         shopForceOpen = false
         mythicShopForceOpen = false
