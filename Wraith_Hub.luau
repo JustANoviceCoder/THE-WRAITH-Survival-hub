@@ -160,6 +160,14 @@ local cfg = {
     InstantVitamins = false,
     InstantGear = false,
     AutoAdrenaline = false,
+    AutoHealOrb = false,
+    AutoHealDrinks = false,
+    AutoHealThreshold = 70,
+    AutoHealPriority1 = "Medkit",
+    AutoHealPriority2 = "Witches Brew",
+    AutoHealPriority3 = "REDBLOX",
+    AutoHealPriority4 = "Energy",
+    AutoHealPriority5 = "Bloxy Cola",
     HazardAlerts = false,
     SpecialRoundHUD = false,
     -- Combat (Melee & Ranged)
@@ -171,6 +179,8 @@ local cfg = {
     MeleeMultiSwap = false,
     MeleeMultiSwapWeapons = {},
     AutoStunHumanoidPSR = false,
+    AutoParry = false,
+    AutoParryRange = 35,
     FastMelee = false,
     AutoEvade = false,
     AutoEvadeDist = 100,
@@ -202,6 +212,8 @@ local cfg = {
     ScrapTracers = false,
     ScrapRGB = false,
     ScrapColor = Color3.fromRGB(255, 210, 65),
+    ValuableScrapESPOnly = false,
+    ValuableScrapMinPoints = 4000,
     GiftESP = false,
     GiftBoxESP = false,
     GiftTracers = false,
@@ -239,6 +251,13 @@ local cfg = {
     AutoSkipDay = false,
     SmartLootPriority = false,
     SkipLowScraps = false,
+    SkipScrapsMinPoints = 25,
+    -- Auto-Buy Shop & Calculator
+    BuyItems = {},
+    BuyWeapons = {},
+    BuyVests = {},
+    AutoBuyTrigger = false,
+    StopFarmOnBuy = true,
     -- Movement (Adonis Bypassed)
     Fly = false,
     FlySpeed = 65,
@@ -2595,53 +2614,305 @@ overlayGui.DisplayOrder = 999999
 overlayGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 overlayGui.Parent = guiParent
 
+local TweenService = game:GetService("TweenService")
+
 local srFrame = Instance.new("Frame")
-srFrame.Size = UDim2.fromOffset(360, 52)
+srFrame.Name = "PuzishSRHud"
+srFrame.Size = UDim2.fromOffset(356, 106)
 srFrame.Position = UDim2.new(1, -16, 0, 16)
 srFrame.AnchorPoint = Vector2.new(1, 0)
-srFrame.BackgroundColor3 = Color3.fromRGB(16, 14, 22)
-srFrame.BackgroundTransparency = 0.08
+srFrame.BackgroundColor3 = Color3.fromRGB(19, 20, 26)
+srFrame.BackgroundTransparency = 0.06
 srFrame.BorderSizePixel = 0
+srFrame.Active = true
 srFrame.Visible = cfg.SpecialRoundHUD
 srFrame.Parent = overlayGui
 Instance.new("UICorner", srFrame).CornerRadius = UDim.new(0, 8)
 local srStroke = Instance.new("UIStroke", srFrame)
-srStroke.Thickness = 2
-srStroke.Color = Color3.fromRGB(70, 82, 110)
+srStroke.Thickness = 1
+srStroke.Color = Color3.fromRGB(48, 52, 68)
+srStroke.Transparency = 0
 
-local srCounters = Instance.new("TextLabel")
-srCounters.Size = UDim2.new(1, -16, 0, 20)
-srCounters.Position = UDim2.fromOffset(8, 5)
-srCounters.BackgroundTransparency = 1
-srCounters.Font = Enum.Font.Code
-srCounters.TextSize = 13
-srCounters.TextXAlignment = Enum.TextXAlignment.Left
-srCounters.TextColor3 = Color3.fromRGB(220, 228, 245)
-srCounters.Text = "GSR: ?  |  PSR: ?  |  SR: ?"
-srCounters.Parent = srFrame
+-- Drag support (event-driven, zero per-frame loop)
+do
+    local dragging = false
+    local dragStart, startPos
+    track(srFrame.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = inp.Position
+            startPos = srFrame.Position
+            inp.Changed:Connect(function()
+                if inp.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local delta = inp.Position - dragStart
+            srFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end))
+end
 
-local srStatus = Instance.new("TextLabel")
-srStatus.Size = UDim2.new(1, -16, 0, 18)
-srStatus.Position = UDim2.fromOffset(8, 26)
-srStatus.BackgroundTransparency = 1
-srStatus.Font = Enum.Font.Code
-srStatus.TextSize = 12
-srStatus.TextXAlignment = Enum.TextXAlignment.Left
-srStatus.TextColor3 = Color3.fromRGB(160, 178, 212)
-srStatus.Text = "Mode: ... | Time: ... | Weather: ..."
-srStatus.Parent = srFrame
+-- Row 1: phase dot + Mode + Luck label
+local srPhaseDot = Instance.new("Frame")
+srPhaseDot.Size = UDim2.fromOffset(7, 7)
+srPhaseDot.Position = UDim2.fromOffset(10, 15)
+srPhaseDot.AnchorPoint = Vector2.new(0, 0.5)
+srPhaseDot.BackgroundColor3 = Color3.fromRGB(235, 186, 72)
+srPhaseDot.BorderSizePixel = 0
+srPhaseDot.Parent = srFrame
+Instance.new("UICorner", srPhaseDot).CornerRadius = UDim.new(1, 0)
+
+local srModeLbl = Instance.new("TextLabel")
+srModeLbl.Size = UDim2.new(1, -124, 0, 18)
+srModeLbl.Position = UDim2.fromOffset(22, 6)
+srModeLbl.BackgroundTransparency = 1
+srModeLbl.Font = Enum.Font.GothamSemibold
+srModeLbl.TextSize = 13
+srModeLbl.TextXAlignment = Enum.TextXAlignment.Left
+srModeLbl.TextTruncate = Enum.TextTruncate.AtEnd
+srModeLbl.TextColor3 = Color3.fromRGB(236, 238, 245)
+srModeLbl.Text = "RESET"
+srModeLbl.Parent = srFrame
+
+local srLuckPill = Instance.new("Frame")
+srLuckPill.Size = UDim2.fromOffset(88, 18)
+srLuckPill.Position = UDim2.new(1, -10, 0, 6)
+srLuckPill.AnchorPoint = Vector2.new(1, 0)
+srLuckPill.BackgroundColor3 = Color3.fromRGB(28, 30, 39)
+srLuckPill.BorderSizePixel = 0
+srLuckPill.Parent = srFrame
+Instance.new("UICorner", srLuckPill).CornerRadius = UDim.new(0, 4)
+local srLuckStroke = Instance.new("UIStroke", srLuckPill)
+srLuckStroke.Thickness = 1
+srLuckStroke.Color = Color3.fromRGB(58, 63, 82)
+srLuckStroke.Transparency = 0
+
+local srLuckLbl = Instance.new("TextLabel")
+srLuckLbl.Size = UDim2.fromScale(1, 1)
+srLuckLbl.BackgroundTransparency = 1
+srLuckLbl.Font = Enum.Font.GothamMedium
+srLuckLbl.TextSize = 11
+srLuckLbl.TextColor3 = Color3.fromRGB(185, 224, 198)
+srLuckLbl.Text = "Luck 100%"
+srLuckLbl.Parent = srLuckPill
+
+-- Row 2: phase timer + day/night lengths
+local srTimeLbl = Instance.new("TextLabel")
+srTimeLbl.Size = UDim2.new(0.58, -10, 0, 14)
+srTimeLbl.Position = UDim2.fromOffset(10, 28)
+srTimeLbl.BackgroundTransparency = 1
+srTimeLbl.Font = Enum.Font.GothamMedium
+srTimeLbl.TextSize = 11
+srTimeLbl.TextXAlignment = Enum.TextXAlignment.Left
+srTimeLbl.TextColor3 = Color3.fromRGB(214, 218, 230)
+srTimeLbl.Text = "Day --:-- / --:--"
+srTimeLbl.Parent = srFrame
+
+local srLengthsLbl = Instance.new("TextLabel")
+srLengthsLbl.Size = UDim2.new(0.42, -10, 0, 14)
+srLengthsLbl.Position = UDim2.new(1, -10, 0, 28)
+srLengthsLbl.AnchorPoint = Vector2.new(1, 0)
+srLengthsLbl.BackgroundTransparency = 1
+srLengthsLbl.Font = Enum.Font.Gotham
+srLengthsLbl.TextSize = 10
+srLengthsLbl.TextXAlignment = Enum.TextXAlignment.Right
+srLengthsLbl.TextColor3 = Color3.fromRGB(132, 138, 158)
+srLengthsLbl.Text = "D 3:00 · N 5:00"
+srLengthsLbl.Parent = srFrame
+
+-- Row 3: smooth phase progress bar
+local srBarBg = Instance.new("Frame")
+srBarBg.Size = UDim2.new(1, -20, 0, 4)
+srBarBg.Position = UDim2.fromOffset(10, 45)
+srBarBg.BackgroundColor3 = Color3.fromRGB(34, 37, 48)
+srBarBg.BorderSizePixel = 0
+srBarBg.Parent = srFrame
+Instance.new("UICorner", srBarBg).CornerRadius = UDim.new(1, 0)
+
+local srBarFill = Instance.new("Frame")
+srBarFill.Size = UDim2.fromScale(0, 1)
+srBarFill.BackgroundColor3 = Color3.fromRGB(235, 186, 72)
+srBarFill.BorderSizePixel = 0
+srBarFill.Parent = srBarBg
+Instance.new("UICorner", srBarFill).CornerRadius = UDim.new(1, 0)
+
+-- Row 4: clean weather line
+local srWeatherLbl = Instance.new("TextLabel")
+srWeatherLbl.Size = UDim2.new(1, -20, 0, 14)
+srWeatherLbl.Position = UDim2.fromOffset(10, 53)
+srWeatherLbl.BackgroundTransparency = 1
+srWeatherLbl.Font = Enum.Font.Gotham
+srWeatherLbl.TextSize = 11
+srWeatherLbl.TextXAlignment = Enum.TextXAlignment.Left
+srWeatherLbl.TextColor3 = Color3.fromRGB(154, 162, 184)
+srWeatherLbl.Text = "Weather: ..."
+srWeatherLbl.Parent = srFrame
+
+-- Row 5: 3 flat symmetrical pity cells (356 - 20 = 336 = 3 * 108 + 2 * 6)
+local srPityCards = {}
+local function makePityCard(idx, label, maxVal, col)
+    local card = Instance.new("Frame")
+    card.Size = UDim2.fromOffset(108, 28)
+    card.Position = UDim2.fromOffset(10 + (idx - 1) * 114, 71)
+    card.BackgroundColor3 = Color3.fromRGB(26, 28, 36)
+    card.BorderSizePixel = 0
+    card.Parent = srFrame
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 5)
+    local st = Instance.new("UIStroke", card)
+    st.Thickness = 1
+    st.Color = Color3.fromRGB(46, 50, 64)
+    st.Transparency = 0
+
+    local nm = Instance.new("TextLabel")
+    nm.Size = UDim2.fromOffset(38, 14)
+    nm.Position = UDim2.fromOffset(7, 4)
+    nm.BackgroundTransparency = 1
+    nm.Font = Enum.Font.GothamSemibold
+    nm.TextSize = 10
+    nm.TextXAlignment = Enum.TextXAlignment.Left
+    nm.TextColor3 = col
+    nm.Text = label
+    nm.Parent = card
+
+    local vl = Instance.new("TextLabel")
+    vl.Size = UDim2.fromOffset(56, 14)
+    vl.Position = UDim2.new(1, -7, 0, 4)
+    vl.AnchorPoint = Vector2.new(1, 0)
+    vl.BackgroundTransparency = 1
+    vl.Font = Enum.Font.GothamMedium
+    vl.TextSize = 10
+    vl.TextXAlignment = Enum.TextXAlignment.Right
+    vl.TextColor3 = Color3.fromRGB(224, 228, 238)
+    vl.Text = "?/" .. tostring(maxVal)
+    vl.Parent = card
+
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, -14, 0, 3)
+    bg.Position = UDim2.fromOffset(7, 21)
+    bg.BackgroundColor3 = Color3.fromRGB(38, 41, 52)
+    bg.BorderSizePixel = 0
+    bg.Parent = card
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
+
+    local fl = Instance.new("Frame")
+    fl.Size = UDim2.fromScale(0, 1)
+    fl.BackgroundColor3 = col
+    fl.BorderSizePixel = 0
+    fl.Parent = bg
+    Instance.new("UICorner", fl).CornerRadius = UDim.new(1, 0)
+
+    srPityCards[label] = { card = card, stroke = st, valLbl = vl, fill = fl, maxVal = maxVal, col = col }
+end
+
+makePityCard(1, "GSR", 75, Color3.fromRGB(232, 96, 114))
+makePityCard(2, "PSR", 50, Color3.fromRGB(232, 186, 76))
+makePityCard(3, "SR", 20, Color3.fromRGB(92, 184, 232))
+
+-- Legacy compatibility references
+local srCounters = { Parent = nil, Text = "" }
+local srStatus = { Parent = nil, Text = "" }
 
 local srAlert = Instance.new("TextLabel")
-srAlert.Size = UDim2.new(1, -16, 0, 22)
-srAlert.Position = UDim2.fromOffset(8, 47)
-srAlert.BackgroundTransparency = 1
-srAlert.Font = Enum.Font.Code
-srAlert.TextSize = 14
-srAlert.TextXAlignment = Enum.TextXAlignment.Left
-srAlert.TextColor3 = Color3.fromRGB(255, 215, 70)
+srAlert.Size = UDim2.new(1, -20, 0, 20)
+srAlert.Position = UDim2.fromOffset(10, 105)
+srAlert.BackgroundColor3 = Color3.fromRGB(38, 30, 22)
+srAlert.BackgroundTransparency = 0.1
+srAlert.Font = Enum.Font.GothamSemibold
+srAlert.TextSize = 11
+srAlert.TextXAlignment = Enum.TextXAlignment.Center
+srAlert.TextColor3 = Color3.fromRGB(240, 200, 90)
 srAlert.Text = ""
 srAlert.Visible = false
 srAlert.Parent = srFrame
+Instance.new("UICorner", srAlert).CornerRadius = UDim.new(0, 4)
+
+local function fmtClockMMSS(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+end
+
+local lastSrHudSig = ""
+local function tweenBar(bar, frac, dur)
+    local target = UDim2.new(math.clamp(frac, 0, 1), 0, 1, 0)
+    if bar.Size == target then return end
+    if TweenService then
+        TweenService:Create(bar, TweenInfo.new(dur or 0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = target }):Play()
+    else
+        bar.Size = target
+    end
+end
+
+local function updateSpecialRoundHud(s, pityTbl)
+    if not srFrame or not srFrame.Parent or not cfg.SpecialRoundHUD then return end
+    local vals = ReplicatedStorage:FindFirstChild("Values")
+    local misc = vals and vals:FindFirstChild("Misc")
+    local dLen = (misc and misc:FindFirstChild("dayLength") and tonumber(misc.dayLength.Value)) or 180
+    local nLen = (misc and misc:FindFirstChild("nightLength") and tonumber(misc.nightLength.Value)) or 300
+    local phase = tostring(s and s.phase or "Day")
+    local isNight = string.lower(phase):find("night") ~= nil
+    local maxLen = math.max(1, isNight and nLen or dLen)
+    local curT = math.max(0, tonumber(s and s.curTime) or 0)
+    local mode = tostring(s and s.mode or "?")
+    local weather = tostring(s and s.weather or "?")
+    local luck = tonumber(s and s.totalLuckPct) or 100
+    local gsr = pityTbl and pityTbl.GSR
+    local psr = pityTbl and pityTbl.PSR
+    local sr = pityTbl and pityTbl.SR
+
+    local sig = string.format("%s|%s|%d|%d|%d|%s|%d|%s|%s|%s", mode, phase, curT, dLen, nLen, weather, luck, tostring(gsr), tostring(psr), tostring(sr))
+    if sig == lastSrHudSig then return end
+
+    local phaseCol = isNight and Color3.fromRGB(130, 148, 224) or Color3.fromRGB(235, 186, 72)
+    srPhaseDot.BackgroundColor3 = phaseCol
+    srBarFill.BackgroundColor3 = phaseCol
+    srModeLbl.Text = mode
+    srTimeLbl.Text = string.format("%s  %s / %s", isNight and "Night" or "Day", fmtClockMMSS(curT), fmtClockMMSS(maxLen))
+    srLengthsLbl.Text = string.format("D %s · N %s", fmtClockMMSS(dLen), fmtClockMMSS(nLen))
+    tweenBar(srBarFill, curT / maxLen, 0.45)
+
+    local wLow = string.lower(weather)
+    if wLow:find("typhoon") or wLow:find("windstorm") or wLow:find("blizzard") or wLow:find("thunder") or wLow:find("blood") then
+        srWeatherLbl.TextColor3 = Color3.fromRGB(232, 168, 104)
+    else
+        srWeatherLbl.TextColor3 = Color3.fromRGB(154, 162, 184)
+    end
+    srWeatherLbl.Text = "Weather: " .. weather
+
+    srLuckLbl.Text = string.format("Luck %d%%", luck)
+    if luck >= 250 then
+        srLuckStroke.Color = Color3.fromRGB(185, 152, 68)
+        srLuckLbl.TextColor3 = Color3.fromRGB(240, 206, 106)
+    elseif luck >= 150 then
+        srLuckStroke.Color = Color3.fromRGB(64, 168, 118)
+        srLuckLbl.TextColor3 = Color3.fromRGB(122, 228, 174)
+    else
+        srLuckStroke.Color = Color3.fromRGB(58, 63, 82)
+        srLuckLbl.TextColor3 = Color3.fromRGB(190, 198, 216)
+    end
+
+    local function setPityCard(key, num)
+        local c = srPityCards[key]
+        if not c then return end
+        local n = tonumber(num)
+        if n then
+            c.valLbl.Text = string.format("%d/%d", n, c.maxVal)
+            tweenBar(c.fill, n / c.maxVal, 0.35)
+            c.stroke.Color = (n >= c.maxVal) and c.col or Color3.fromRGB(46, 50, 64)
+        else
+            c.valLbl.Text = "?/" .. tostring(c.maxVal)
+            tweenBar(c.fill, 0, 0.25)
+            c.stroke.Color = Color3.fromRGB(46, 50, 64)
+        end
+    end
+    setPityCard("GSR", gsr)
+    setPityCard("PSR", psr)
+    setPityCard("SR", sr)
+    lastSrHudSig = sig
+end
+antiDebuff.updateSpecialRoundHud = updateSpecialRoundHud
 
 local hzFrame = Instance.new("Frame")
 hzFrame.Size = UDim2.fromOffset(360, 36)
@@ -2839,17 +3110,17 @@ local function triggerPityAlert(tier)
             local col = tierColors[tier] or Color3.fromRGB(255, 215, 70)
             srStroke.Color = col
             srAlert.TextColor3 = col
-            srAlert.Text = string.format("%s this night", tier)
+            srAlert.Text = string.format("%s THIS NIGHT", tier)
             srAlert.Visible = true
-            srFrame.Size = UDim2.fromOffset(360, 74)
+            srFrame.Size = UDim2.fromOffset(356, 132)
         end)
         task.delay(10, function()
             if setthreadidentity then pcall(setthreadidentity, 2); pcall(setthreadidentity, 8) end
             pcall(function()
                 if alive and srSeq == mySeq and srFrame and srFrame.Parent then
                     srAlert.Visible = false
-                    srFrame.Size = UDim2.fromOffset(360, 52)
-                    srStroke.Color = Color3.fromRGB(70, 82, 110)
+                    srFrame.Size = UDim2.fromOffset(356, 106)
+                    srStroke.Color = Color3.fromRGB(48, 52, 68)
                 end
             end)
         end)
@@ -3113,15 +3384,64 @@ if RemoteMessenger and type(RemoteMessenger.AddListener) == "function" then
     local hazardEvents = {
         { "BLOOD_TARGET", "BLOODBORNE TARGET ON YOU", Color3.fromRGB(255, 40, 60), 4 },
         { "hades_skill_target", "HADES SKILL TARGET", Color3.fromRGB(255, 85, 40), 4 },
+        { "nuclear_explode", "HADES NUCLEAR EXPLOSION!", Color3.fromRGB(255, 60, 20), 4.5 },
+        { "brave_blade", "HADES BRAVE BLADE!", Color3.fromRGB(255, 110, 40), 3.5 },
+        { "UNDEAD_BOSS_KILLED", "HADES DEFEATED", Color3.fromRGB(120, 255, 140), 4 },
+        { "OverflowRageIntro", "TARTARUS OVERFLOW RAGE!", Color3.fromRGB(255, 45, 70), 4.5 },
+        { "OverflowRageStart", "TARTARUS RAGE ACTIVE!", Color3.fromRGB(255, 35, 60), 4 },
+        { "OverflowRageEnd", "TARTARUS RAGE ENDED", Color3.fromRGB(130, 255, 170), 3.5 },
         { "spikes_ability", "REDEMPTION SPIKES", Color3.fromRGB(255, 65, 65), 3.5 },
         { "pandemonium_begin", "PANDEMONIUM MINIGAME", Color3.fromRGB(255, 190, 50), 5 },
         { "red_circle_indicator", "DANGER ZONE INDICATOR", Color3.fromRGB(255, 60, 60), 3 },
-        { "typhoon_warning", "TYPHOON INCOMING", Color3.fromRGB(90, 190, 255), 4 },
+        { "typhoon_warning", "TYPHOON KNOCKBACK INCOMING!", Color3.fromRGB(90, 190, 255), 4 },
         { "frozen_warning", "FROZEN PULSE WARNING", Color3.fromRGB(110, 235, 255), 4 },
         { "astralite_warning1", "ASTRALITE STRIKE", Color3.fromRGB(210, 120, 255), 4 },
         { "astralite_rage_warning", "ASTRALITE RAGE", Color3.fromRGB(255, 80, 240), 4.5 },
+        { "astralite_boom", "ASTRALITE BOOM!", Color3.fromRGB(255, 110, 255), 4 },
         { "v01d_warning1", "V01D ATTACK WARNING", Color3.fromRGB(185, 60, 255), 4 },
     }
+    -- Watch Windstorm / Typhoon / Thunderous weather changes & strong wind spikes
+    do
+        local lastWeatherWarn = 0
+        local function checkWeatherHazard()
+            if not alive or not cfg.HazardAlerts then return end
+            local now = os.clock()
+            if (now - lastWeatherWarn) < 8 then return end
+            local w = string.lower(tostring(workspace:GetAttribute("Weather") or ""))
+            local mode = string.lower(tostring(workspace:GetAttribute("currentMode") or ""))
+            local windMag = workspace.GlobalWind and workspace.GlobalWind.Magnitude or 0
+            if (w:find("windstorm") or mode:find("windstorm")) and windMag >= 18 then
+                lastWeatherWarn = now
+                showHazardAlert("WINDSTORM GUST / TORNADO WARNING!", Color3.fromRGB(120, 215, 255), 4)
+            elseif (w:find("typhoon") or mode:find("typhoon")) and windMag >= 22 then
+                lastWeatherWarn = now
+                showHazardAlert("TYPHOON WIND SPIKE (KNOCKBACK)!", Color3.fromRGB(90, 190, 255), 4)
+            elseif (w:find("thunder") or mode:find("thunderous")) and windMag >= 18 then
+                lastWeatherWarn = now
+                showHazardAlert("THUNDEROUS STORM WARNING!", Color3.fromRGB(255, 235, 90), 3.5)
+            end
+        end
+        track(workspace:GetAttributeChangedSignal("Weather"):Connect(function()
+            if not alive or not cfg.HazardAlerts then return end
+            local w = tostring(workspace:GetAttribute("Weather") or "")
+            local wl = string.lower(w)
+            if wl:find("windstorm") or wl:find("typhoon") or wl:find("thunder") then
+                showHazardAlert("WEATHER ALERT: " .. string.upper(w), Color3.fromRGB(100, 210, 255), 4)
+            end
+        end))
+        track(workspace:GetAttributeChangedSignal("wind"):Connect(checkWeatherHazard))
+        track(workspace:GetPropertyChangedSignal("GlobalWind"):Connect(checkWeatherHazard))
+        local entsFolder = workspace:FindFirstChild("Entities")
+        if entsFolder then
+            track(entsFolder.ChildAdded:Connect(function(ch)
+                if not alive or not cfg.HazardAlerts then return end
+                local ln = string.lower(ch.Name)
+                if ln:find("hades") or ln:find("tartarus") then
+                    showHazardAlert("HALLOWEEN BOSS SPAWNED: " .. string.upper(ch.Name), Color3.fromRGB(255, 95, 35), 4.5)
+                end
+            end))
+        end
+    end
     for _, h in ipairs(hazardEvents) do
         local cmd, text, col, dur = h[1], h[2], h[3], h[4]
         antiDebuff.hazardMeta[cmd] = { text, col, dur }
@@ -3459,7 +3779,8 @@ local function getAllScrapAndLootItems()
                 local nl = string.lower(inst.Name)
                 local isLoot = CollectionService:HasTag(inst, "LootObject") or string.find(nl, "gift") ~= nil
                 local bonus = tonumber(inst:GetAttribute("bonus")) or 0
-                if not isLoot and bonus < 25 then
+                local minP = tonumber(cfg.SkipScrapsMinPoints) or 25
+                if not isLoot and bonus < minP then
                     return
                 end
             end
@@ -4614,6 +4935,16 @@ gbDef:AddToggle("InstantHeal", { Text = "Instant Heal", Tooltip = "Instant heal 
 gbDef:AddToggle("InstantVitamins", { Text = "Instant Vitamins", Tooltip = "Instant speed boost from vitamins/drinks", Default = cfg.InstantVitamins, Callback = function(v) cfg.InstantVitamins = v end })
 gbDef:AddToggle("InstantGear", { Text = "Instant Gear", Tooltip = "Instant Gear equip/unequip (100% charge with Inf)", Default = cfg.InstantGear, Callback = function(v) cfg.InstantGear = v end })
 gbDef:AddToggle("AutoAdrenaline", { Text = "Auto Adrenaline", Tooltip = "Auto-uses adrenaline at <75% HP or in combat", Default = cfg.AutoAdrenaline, Callback = function(v) cfg.AutoAdrenaline = v end })
+gbDef:AddDivider({ Text = "Auto Heal & Drinks" })
+gbDef:AddToggle("AutoHealOrb", { Text = "Auto Heal Orb", Tooltip = "Automatically activates Heal Orb when HP drops below threshold", Default = cfg.AutoHealOrb, Callback = function(v) cfg.AutoHealOrb = v end })
+gbDef:AddToggle("AutoHealDrinks", { Text = "Auto Heal / Drinks", Tooltip = "Uses Medkit/drinks in your priority order below (skips items on CD)", Default = cfg.AutoHealDrinks, Callback = function(v) cfg.AutoHealDrinks = v end })
+gbDef:AddSlider("AutoHealThreshold", { Text = "Heal HP Threshold (%)", Tooltip = "Trigger Auto Heal / Heal Orb when HP <= %", Default = cfg.AutoHealThreshold, Min = 15, Max = 95, Rounding = 0, Suffix = "%", Callback = function(v) cfg.AutoHealThreshold = v end })
+local healItemChoices = { "None", "Medkit", "Witches Brew", "REDBLOX", "Energy", "Bloxy Cola" }
+gbDef:AddDropdown("AutoHealPriority1", { Values = healItemChoices, Default = cfg.AutoHealPriority1, Multi = false, Text = "Heal Priority #1", Callback = function(v) cfg.AutoHealPriority1 = v or "None" end })
+gbDef:AddDropdown("AutoHealPriority2", { Values = healItemChoices, Default = cfg.AutoHealPriority2, Multi = false, Text = "Heal Priority #2", Callback = function(v) cfg.AutoHealPriority2 = v or "None" end })
+gbDef:AddDropdown("AutoHealPriority3", { Values = healItemChoices, Default = cfg.AutoHealPriority3, Multi = false, Text = "Heal Priority #3", Callback = function(v) cfg.AutoHealPriority3 = v or "None" end })
+gbDef:AddDropdown("AutoHealPriority4", { Values = healItemChoices, Default = cfg.AutoHealPriority4, Multi = false, Text = "Heal Priority #4", Callback = function(v) cfg.AutoHealPriority4 = v or "None" end })
+gbDef:AddDropdown("AutoHealPriority5", { Values = healItemChoices, Default = cfg.AutoHealPriority5, Multi = false, Text = "Heal Priority #5", Callback = function(v) cfg.AutoHealPriority5 = v or "None" end })
 end
 
 do
@@ -4697,6 +5028,8 @@ gbEspCfg:AddToggle("PlayerRGB", { Text = "Player Rainbow RGB", Tooltip = "Smooth
 gbEspCfg:AddToggle("ScrapBoxESP", { Text = "Scrap Box ESP", Tooltip = "2D tracker rectangle on scraps", Default = cfg.ScrapBoxESP, Callback = function(v) cfg.ScrapBoxESP = v end })
 gbEspCfg:AddToggle("ScrapTracers", { Text = "Scrap Tracers", Tooltip = "Tracer lines to scraps", Default = cfg.ScrapTracers, Callback = function(v) cfg.ScrapTracers = v end })
 gbEspCfg:AddToggle("ScrapRGB", { Text = "Scrap Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Scrap ESP, Box & Tracers", Default = cfg.ScrapRGB, Callback = function(v) cfg.ScrapRGB = v end })
+gbEspCfg:AddToggle("ValuableScrapESPOnly", { Text = "Valuable Scrap ESP Only", Tooltip = "Show Scrap ESP only for scraps at or above min points", Default = cfg.ValuableScrapESPOnly, Callback = function(v) cfg.ValuableScrapESPOnly = v end })
+gbEspCfg:AddSlider("ValuableScrapMinPoints", { Text = "Valuable Scrap Min (P)", Tooltip = "Minimum scrap value shown when Valuable Scrap ESP Only is enabled (4000 - 150000)", Default = cfg.ValuableScrapMinPoints, Min = 4000, Max = 150000, Rounding = 0, Suffix = " P", Callback = function(v) cfg.ValuableScrapMinPoints = v end })
 gbEspCfg:AddToggle("GiftBoxESP", { Text = "Gift Box ESP", Tooltip = "2D tracker rectangle on gifts", Default = cfg.GiftBoxESP, Callback = function(v) cfg.GiftBoxESP = v end })
 gbEspCfg:AddToggle("GiftTracers", { Text = "Gift Tracers", Tooltip = "Tracer lines to gifts", Default = cfg.GiftTracers, Callback = function(v) cfg.GiftTracers = v end })
 gbEspCfg:AddToggle("GiftRGB", { Text = "Gift Rainbow RGB", Tooltip = "Smooth RGB rainbow cycling for Gift ESP, Box & Tracers", Default = cfg.GiftRGB, Callback = function(v) cfg.GiftRGB = v end })
@@ -4816,6 +5149,56 @@ end
 gbMelee:AddToggle("FastMelee", { Text = "Fast Melee", Tooltip = "0 CD, 4x swing speed, 0 stamina & 50x hitbox + DmgPoints", Default = cfg.FastMelee, Callback = function(v) cfg.FastMelee = v; updateWeaponMods() end })
 gbMelee:AddToggle("AutoEvade", { Text = "Auto-Evade Wraith", Tooltip = "Dashes 105m away when boss gets close", Default = cfg.AutoEvade, Callback = function(v) cfg.AutoEvade = v end })
 gbMelee:AddSlider("AutoEvadeDist", { Text = "Evade Trigger (m)", Tooltip = "Auto-Evade activation radius", Default = cfg.AutoEvadeDist, Min = 15, Max = 200, Rounding = 0, Callback = function(v) cfg.AutoEvadeDist = v end })
+gbMelee:AddDivider({ Text = "Auto-Parry & Scanner" })
+gbMelee:AddToggle("AutoParry", { Text = "Auto Parry (Wraith)", Tooltip = "Automatically sends meleeParry when boss is nearby with a parry-capable weapon", Default = cfg.AutoParry, Callback = function(v) cfg.AutoParry = v end })
+gbMelee:AddSlider("AutoParryRange", { Text = "Parry Range (m)", Tooltip = "Distance to active Wraith to trigger Auto Parry", Default = cfg.AutoParryRange, Min = 15, Max = 120, Rounding = 0, Callback = function(v) cfg.AutoParryRange = v end })
+local parryWeaponsLbl = gbMelee:AddLabel("Parry weapons: not scanned yet", true)
+antiDebuff.scanParryWeapons = function(notify)
+    local found = {}
+    local seen = {}
+    local function checkEntry(nm, cd)
+        if not nm or seen[nm] then return end
+        seen[nm] = true
+        local owned = false
+        local bp = lp:FindFirstChild("Backpack")
+        local char = lp.Character
+        if (bp and bp:FindFirstChild(nm)) or (char and char:FindFirstChild(nm)) then owned = true end
+        table.insert(found, string.format("%s (CD %ss)%s", nm, tostring(cd), owned and " [OWNED]" or ""))
+    end
+    local bp = lp:FindFirstChild("Backpack")
+    local char = lp.Character
+    for _, container in ipairs({ bp, char }) do
+        if container then
+            for _, t in ipairs(container:GetChildren()) do
+                if t:IsA("Tool") then
+                    local cd = t:GetAttribute("parryCooldown")
+                    if cd then checkEntry(t.Name, cd) end
+                end
+            end
+        end
+    end
+    if RemoteMessenger and type(RemoteMessenger.GetFromServer) == "function" then
+        local ok, sdata = pcall(RemoteMessenger.GetFromServer, "sendItemData")
+        if ok and type(sdata) == "table" and type(sdata.Weapons) == "table" then
+            antiDebuff._shopDataCache = sdata
+            for name, v in pairs(sdata.Weapons) do
+                if type(v) == "table" then
+                    local at = type(v.attributes) == "table" and v.attributes or {}
+                    local cd = v.parryCooldown or at.parryCooldown
+                    if cd then checkEntry(tostring(v.Name or name), cd) end
+                end
+            end
+        end
+    end
+    table.sort(found)
+    local txt = #found > 0 and ("Parry weapons:\n" .. table.concat(found, "\n")) or "Parry weapons: none found"
+    if parryWeaponsLbl then pcall(function() parryWeaponsLbl:SetText(txt) end) end
+    if notify then Library:Notify(#found > 0 and ("Found " .. #found .. " parry weapon(s)") or "No parry weapons found", 4) end
+    return found
+end
+gbMelee:AddButton({ Text = "Scan Parry Weapons", Tooltip = "Scans game shop & inventory for weapons with parryCooldown", Func = function()
+    task.spawn(antiDebuff.scanParryWeapons, true)
+end })
 end
 
 -- SCRAPS & MOVE TAB
@@ -4860,7 +5243,8 @@ gbScraps:AddDropdown("AutoPutOrbTypes", {
 gbScraps:AddToggle("AutoLoot", { Text = "Auto Loot Nearby", Tooltip = "Auto-loots nearby gifts & crates without teleporting", Default = cfg.AutoLoot, Callback = function(v) cfg.AutoLoot = v end })
 gbScraps:AddToggle("AutoLootItems", { Text = "Loot Gift Tools", Tooltip = "Collects tools as well as Points from gifts/crates", Default = cfg.AutoLootItems, Callback = function(v) cfg.AutoLootItems = v end })
 gbScraps:AddToggle("SmartLootPriority", { Text = "Smart Loot Priority", Tooltip = "Collect Exotic/Rare gifts first, then Uncommon/Common & high scraps", Default = cfg.SmartLootPriority, Callback = function(v) cfg.SmartLootPriority = v end })
-gbScraps:AddToggle("SkipLowScraps", { Text = "Skip Low Scraps (<25P)", Tooltip = "Auto-farm ignores cheap scraps and targets gifts/high-bonus drops", Default = cfg.SkipLowScraps, Callback = function(v) cfg.SkipLowScraps = v end })
+gbScraps:AddToggle("SkipLowScraps", { Text = "Skip Low Scraps", Tooltip = "Auto-farm ignores scraps worth less than Min Points below", Default = cfg.SkipLowScraps, Callback = function(v) cfg.SkipLowScraps = v end })
+gbScraps:AddSlider("SkipScrapsMinPoints", { Text = "Skip Scraps Below (P)", Tooltip = "Minimum scrap value for Auto Scrap when Skip Low Scraps is ON", Default = cfg.SkipScrapsMinPoints, Min = 0, Max = 150000, Rounding = 0, Suffix = " P", Callback = function(v) cfg.SkipScrapsMinPoints = v end })
 gbScraps:AddToggle("AntiLootAnchor", { Text = "Anti-Loot Anchor", Tooltip = "Prevents character freeze when opening crates/gifts", Default = cfg.AntiLootAnchor, Callback = function(v) cfg.AntiLootAnchor = v end })
 gbScraps:AddToggle("AutoSkipDay", { Text = "Auto Skip Day (<=119s)", Tooltip = "When Day <= 119s, pauses Auto-Farm, TPs to Shop, waits 1s, skips day & returns (active only when enabled)", Default = cfg.AutoSkipDay, Callback = function(v)
     cfg.AutoSkipDay = v
@@ -4938,6 +5322,265 @@ gbMove:AddSlider("JumpPower", { Text = "Jump Value", Tooltip = "Jump power value
     local _, hum = getChar()
     if hum and cfg.JumpEnabled then hum.UseJumpPower = true; hum.JumpPower = v end
 end })
+end
+
+-- AUTO SHOP & CALCULATOR (3 searchable sections: Items / Weapons / Vests)
+do
+    local fallbackShopItems = {
+        "Darkeye", "Vitamins", "Medkit", "Lantern", "Night Vision", "Energy", "REDBLOX",
+        "Witches Brew", "Night Vision-II", "Malice", "Night Vision Tracker", "Heal Orb",
+        "Bloxy Cola", "Frost Orb", "Upgraded Night Vision", "Ominous", "Spectral",
+        "Void Orb", "Tartarean's Calamity",
+    }
+    local fallbackShopWeapons = {
+        "Stone Sword", "Mark XIX", "Stun Stick", "Bat", "Iron Sword", "Anguisher",
+        "Upgraded Stun Stick", "Stone Axe", "Prototype Stun Stick", "Battle Axe", "Boost Bar",
+        "Diamond Sword", "M1 Garand", "Pekka's Sword", "MP40", "Plasma Sword", "Emerald Axe",
+        "Blessed Stun Stick", "Slayer", "Electrified Blade", "Void Seeker", "Upgraded Boost Bar",
+        "Vaporsword", "Enhanced Plasma Sword", "Illumina", "Omega Boost Bar", "Banhammer",
+        "Great Sword", "Upgraded Omega Boost Bar", "Molten Axe", "DARKH3ART", "D00MBR1NG3R",
+        "B.50", "ILLUM1NATING_H3ART", "[REDACTED] Claws", "Omega Banhammer", "AMPUTATOR",
+    }
+    local fallbackShopVests = {
+        "Vest", "Upgraded Vest", "Reinforced Vest", "Upgraded Reinforced Vest", "Metal Vest",
+        "Steel Vest", "Iron Vest", "Diamond Vest", "Ruby Vest", "Emerald Vest", "Void's Vest",
+        "Blood's Vest", "Vision's Vest", "Stardust Vest", "Neon Vest", "False's Vest",
+        "[REDACTED] Chestplate", "Enhanced [REDACTED] Chestplate", "True's Vest", "OVERLORD Armor Mark-II",
+    }
+
+    local function fetchShopData()
+        if antiDebuff._shopDataCache then return antiDebuff._shopDataCache end
+        if RemoteMessenger and type(RemoteMessenger.GetFromServer) == "function" then
+            local ok, d = pcall(RemoteMessenger.GetFromServer, "sendItemData")
+            if ok and type(d) == "table" then
+                antiDebuff._shopDataCache = d
+                return d
+            end
+        end
+        return nil
+    end
+
+    local function buildShopChoices(catName, fallbackList)
+        local d = fetchShopData()
+        local out = {}
+        local tbl = d and d[catName]
+        if type(tbl) == "table" then
+            for k, v in pairs(tbl) do
+                if type(v) == "table" then
+                    local nm = tostring(v.Name or v.name or k)
+                    table.insert(out, nm)
+                end
+            end
+        end
+        if #out == 0 then
+            for _, nm in ipairs(fallbackList) do table.insert(out, nm) end
+        end
+        table.sort(out)
+        return out
+    end
+
+    local function getShopCostMultiplier()
+        local vals = ReplicatedStorage:FindFirstChild("Values")
+        local mult = vals and vals:FindFirstChild("globalShopCostMultiplier")
+        return (mult and tonumber(mult.Value)) or 1
+    end
+
+    local function getPlayerPoints()
+        local ls = lp:FindFirstChild("leaderstats")
+        if ls then
+            local pVal = ls:FindFirstChild("Points")
+            if pVal and tonumber(pVal.Value) then return tonumber(pVal.Value) end
+        end
+        local pg = lp:FindFirstChild("PlayerGui")
+        local shp = pg and pg:FindFirstChild("Shop")
+        local main = shp and shp:FindFirstChild("Main")
+        local pLbl = main and main:FindFirstChild("Points")
+        if pLbl and pLbl:IsA("TextLabel") then
+            local digits = tostring(pLbl.Text or ""):gsub("[^%d]", "")
+            if #digits > 0 then return tonumber(digits) or 0 end
+        end
+        return 0
+    end
+
+    local function isToolOwned(name)
+        local bp = lp:FindFirstChild("Backpack")
+        local sg = lp:FindFirstChild("StarterGear")
+        local char = lp.Character
+        if (bp and bp:FindFirstChild(name)) or (sg and sg:FindFirstChild(name)) or (char and char:FindFirstChild(name)) then
+            return true
+        end
+        return false
+    end
+
+    local function formatPts(n)
+        local s = tostring(math.floor(math.max(0, tonumber(n) or 0)))
+        local k
+        while true do
+            s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+            if k == 0 then break end
+        end
+        return s
+    end
+
+    local function getSelectedBuyEntries()
+        local d = fetchShopData()
+        local mult = getShopCostMultiplier()
+        local list = {}
+        local total = 0
+        local cats = {
+            { "Items", cfg.BuyItems },
+            { "Weapons", cfg.BuyWeapons },
+            { "Vests", cfg.BuyVests },
+        }
+        for _, pair in ipairs(cats) do
+            local catName, map = pair[1], pair[2]
+            if type(map) == "table" then
+                for nm, on in pairs(map) do
+                    if on == true then
+                        local entry = d and d[catName] and d[catName][nm]
+                        local rawPts = entry and entry.attributes and tonumber(entry.attributes.Points) or 0
+                        local cost = math.floor(rawPts * mult)
+                        local owned = isToolOwned(nm)
+                        if not owned and entry then
+                            table.insert(list, { name = nm, cat = catName, cost = cost, entry = entry })
+                            total = total + cost
+                        end
+                    end
+                end
+            end
+        end
+        return list, total
+    end
+
+    local gbAutoShop = Tabs.Scraps:AddRightGroupbox("Auto Shop & Calculator", "ph:shopping-cart")
+    local itemDrop = gbAutoShop:AddDropdown("BuyItems", {
+        Values = buildShopChoices("Items", fallbackShopItems),
+        Default = {}, Multi = true, AllowNull = true, Searchable = true, MaxVisibleDropdownItems = 10,
+        Text = "Items",
+        Tooltip = "Search & select Items to auto-buy",
+        Callback = function(v)
+            local m = {}
+            if type(v) == "table" then
+                for k, on in pairs(v) do if on == true then m[tostring(k)] = true elseif type(on) == "string" then m[on] = true end end
+            end
+            cfg.BuyItems = m
+            if antiDebuff.updateShopCalc then antiDebuff.updateShopCalc() end
+        end,
+    })
+    local weapDrop = gbAutoShop:AddDropdown("BuyWeapons", {
+        Values = buildShopChoices("Weapons", fallbackShopWeapons),
+        Default = {}, Multi = true, AllowNull = true, Searchable = true, MaxVisibleDropdownItems = 10,
+        Text = "Weapons",
+        Tooltip = "Search & select Weapons to auto-buy",
+        Callback = function(v)
+            local m = {}
+            if type(v) == "table" then
+                for k, on in pairs(v) do if on == true then m[tostring(k)] = true elseif type(on) == "string" then m[on] = true end end
+            end
+            cfg.BuyWeapons = m
+            if antiDebuff.updateShopCalc then antiDebuff.updateShopCalc() end
+        end,
+    })
+    local vestDrop = gbAutoShop:AddDropdown("BuyVests", {
+        Values = buildShopChoices("Vests", fallbackShopVests),
+        Default = {}, Multi = true, AllowNull = true, Searchable = true, MaxVisibleDropdownItems = 10,
+        Text = "Vests",
+        Tooltip = "Search & select Vests to auto-buy",
+        Callback = function(v)
+            local m = {}
+            if type(v) == "table" then
+                for k, on in pairs(v) do if on == true then m[tostring(k)] = true elseif type(on) == "string" then m[on] = true end end
+            end
+            cfg.BuyVests = m
+            if antiDebuff.updateShopCalc then antiDebuff.updateShopCalc() end
+        end,
+    })
+    local shopCalcLbl = gbAutoShop:AddLabel("Selected: 0 | Need: 0 P\nYou: 0 P | Missing: 0 P", true)
+    gbAutoShop:AddToggle("AutoBuyTrigger", {
+        Text = "Auto-Buy When Enough Points",
+        Tooltip = "Works even if Auto-Farm is OFF: TPs to Shop & buys all selected items when Points >= Need",
+        Default = cfg.AutoBuyTrigger,
+        Callback = function(v) cfg.AutoBuyTrigger = v end,
+    })
+    gbAutoShop:AddToggle("StopFarmOnBuy", {
+        Text = "Stop Auto-Farm On Buy",
+        Tooltip = "Turns off Auto Scrap / Auto Orb when triggering Auto-Buy",
+        Default = cfg.StopFarmOnBuy,
+        Callback = function(v) cfg.StopFarmOnBuy = v end,
+    })
+
+    antiDebuff.updateShopCalc = function()
+        local list, total = getSelectedBuyEntries()
+        local pts = getPlayerPoints()
+        local miss = math.max(0, total - pts)
+        if shopCalcLbl then
+            pcall(function()
+                shopCalcLbl:SetText(string.format(
+                    "Selected (unowned): <b>%d</b> | Need: <b>%s P</b>\nYou: <b>%s P</b> | Missing: <b>%s P</b>",
+                    #list, formatPts(total), formatPts(pts), formatPts(miss)
+                ))
+            end)
+        end
+        return list, total, pts
+    end
+
+    antiDebuff.runShopPurchaseNow = function(forceManual)
+        if antiDebuff._buyingShopNow or not RemoteMessenger then return end
+        local list, total, pts = antiDebuff.updateShopCalc()
+        if #list == 0 then
+            if forceManual then Library:Notify("No unowned shop items selected", 3) end
+            return
+        end
+        if not forceManual and pts < total then return end
+
+        antiDebuff._buyingShopNow = true
+        if cfg.StopFarmOnBuy then
+            for _, fk in ipairs({ "AutoScraps", "AutoOrb" }) do
+                if cfg[fk] then
+                    cfg[fk] = false
+                    if Library.Toggles and Library.Toggles[fk] then
+                        pcall(function() Library.Toggles[fk]:SetValue(false) end)
+                    end
+                end
+            end
+        end
+
+        local shopPart = workspace:FindFirstChild("shop")
+        if shopPart then tpToPart(shopPart, 4) end
+        task.wait(0.6)
+
+        local boughtCount = 0
+        for _, item in ipairs(list) do
+            if not isToolOwned(item.name) then
+                local ok, res, reason = pcall(RemoteMessenger.GetFromServer, "Buy", item.entry)
+                if ok and res then
+                    boughtCount = boughtCount + 1
+                    Library:Notify("Bought: " .. item.name, 3)
+                else
+                    Library:Notify("Buy failed (" .. item.name .. "): " .. tostring(reason or "err"), 3.5)
+                end
+                task.wait(0.2)
+            end
+        end
+        antiDebuff._buyingShopNow = false
+        antiDebuff.updateShopCalc()
+        if forceManual or boughtCount > 0 then
+            Library:Notify("Auto Shop finished: bought " .. tostring(boughtCount) .. "/" .. tostring(#list), 4)
+        end
+    end
+
+    gbAutoShop:AddButton({ Text = "Buy Selected Now", Tooltip = "TP to Shop and buy selected unowned items", Func = function()
+        task.spawn(antiDebuff.runShopPurchaseNow, true)
+    end }):AddButton({ Text = "Refresh Shop", Tooltip = "Reload live item list & prices from server", Func = function()
+        antiDebuff._shopDataCache = nil
+        task.spawn(function()
+            itemDrop:SetValues(buildShopChoices("Items", fallbackShopItems))
+            weapDrop:SetValues(buildShopChoices("Weapons", fallbackShopWeapons))
+            vestDrop:SetValues(buildShopChoices("Vests", fallbackShopVests))
+            antiDebuff.updateShopCalc()
+            Library:Notify("Shop catalog refreshed!", 2.5)
+        end)
+    end })
 end
 
 -- MISC & UI TAB
@@ -5243,6 +5886,7 @@ do
             "AutoScraps", "AutoOrb", "AutoPutOrb", "AutoLoot",
             "AutoSkipDay", "AutoKillWraith", "AutoAssist", "AutoEvade", "FastMelee",
             "Multishot", "SilentAim", "LuckHunter", "AutoOrbitWraith", "AutoStunHumanoidPSR",
+            "AutoParry", "AutoHealOrb", "AutoHealDrinks", "AutoBuyTrigger",
         }
         for _, key in ipairs(stealthDisable) do
             if cfg[key] ~= nil then cfg[key] = false end
@@ -7534,7 +8178,9 @@ task.spawn(function()
         pcall(function()
             if setthreadidentity then pcall(setthreadidentity, 2); pcall(setthreadidentity, 8) end
             local s = getGameSnapshot()
-            srStatus.Text = string.format("%s | %s (%ds) | %s | Luck:%d%%", s.mode, s.phase, s.curTime, s.weather, s.totalLuckPct)
+            if antiDebuff.updateSpecialRoundHud then
+                antiDebuff.updateSpecialRoundHud(s, pityCounts)
+            end
             SessionLabel:SetText(string.format(
                 "Session: %02d:%02d | Nights: %d\nScraps: %d | Specials: %d (%s)",
                 s.mins, s.secs, sessionStats.nights, sessionStats.scraps, sessionStats.specials, sessionStats.lastSpecial
@@ -7554,6 +8200,105 @@ task.spawn(function()
                 task.spawn(function()
                     pcall(RemoteMessenger.GetFromServer, "proceed_ability", "Adrenaline")
                 end)
+            end
+        end
+
+        -- Auto Parry (meleeParry when boss nearby with parry-capable weapon)
+        if cfg.AutoParry and RemoteMessenger and hrp and hum and hum.Health > 0 then
+            antiDebuff._lastParryAt = antiDebuff._lastParryAt or 0
+            local _, nearestDist = getNearestMonster()
+            if nearestDist and nearestDist <= (tonumber(cfg.AutoParryRange) or 35) then
+                local char = lp.Character
+                local bp = lp:FindFirstChild("Backpack")
+                local parryTool = nil
+                if char then
+                    for _, t in ipairs(char:GetChildren()) do
+                        if t:IsA("Tool") and t:GetAttribute("parryCooldown") then parryTool = t break end
+                    end
+                end
+                if not parryTool and bp then
+                    for _, t in ipairs(bp:GetChildren()) do
+                        if t:IsA("Tool") and t:GetAttribute("parryCooldown") then parryTool = t break end
+                    end
+                end
+                if parryTool then
+                    local cd = tonumber(parryTool:GetAttribute("parryCooldown")) or 2
+                    if (os.clock() - antiDebuff._lastParryAt) >= cd and not parryTool:GetAttribute("isSwinging") then
+                        antiDebuff._lastParryAt = os.clock()
+                        if parryTool.Parent == bp then hum:EquipTool(parryTool) task.wait(0.05) end
+                        pcall(RemoteMessenger.SendServer, "meleeParry", parryTool)
+                    end
+                end
+            end
+        end
+
+        -- Auto Heal Orb & Priority Heal / Drinks
+        if (cfg.AutoHealOrb or cfg.AutoHealDrinks) and RemoteMessenger and hum and hum.Health > 0 then
+            local hpPct = (hum.Health / math.max(1, hum.MaxHealth)) * 100
+            if hpPct <= (tonumber(cfg.AutoHealThreshold) or 70) then
+                local nowH = os.clock()
+                antiDebuff._healCdMap = antiDebuff._healCdMap or {}
+                local char = lp.Character
+                local bp = lp:FindFirstChild("Backpack")
+
+                if cfg.AutoHealOrb and (nowH - (antiDebuff._healCdMap["Heal Orb"] or 0)) >= 12 then
+                    local orbTool = (char and char:FindFirstChild("Heal Orb")) or (bp and bp:FindFirstChild("Heal Orb"))
+                    if orbTool and orbTool:IsA("Tool") then
+                        antiDebuff._healCdMap["Heal Orb"] = nowH
+                        task.spawn(function()
+                            if orbTool.Parent == bp then hum:EquipTool(orbTool) task.wait(0.06) end
+                            pcall(function() orbTool:Activate() end)
+                        end)
+                    end
+                end
+
+                if cfg.AutoHealDrinks and (nowH - (antiDebuff._lastDrinkAttempt or 0)) >= 0.8 then
+                    local prioList = {
+                        cfg.AutoHealPriority1, cfg.AutoHealPriority2, cfg.AutoHealPriority3,
+                        cfg.AutoHealPriority4, cfg.AutoHealPriority5,
+                    }
+                    for _, nm in ipairs(prioList) do
+                        if nm and nm ~= "None" then
+                            local tool = (char and char:FindFirstChild(nm)) or (bp and bp:FindFirstChild(nm))
+                            if tool and tool:IsA("Tool") then
+                                local isVile = tool:GetAttribute("is_vile") == true
+                                local boostActive = char and ((isVile and char:GetAttribute("vileBoost")) or (not isVile and char:GetAttribute("vitaminBoost")))
+                                local localCdEnd = antiDebuff._healCdMap[nm] or 0
+                                if nm == "Medkit" then
+                                    if nowH >= localCdEnd then
+                                        antiDebuff._lastDrinkAttempt = nowH
+                                        antiDebuff._healCdMap[nm] = nowH + 5.2
+                                        task.spawn(function()
+                                            if tool.Parent == bp then hum:EquipTool(tool) task.wait(0.05) end
+                                            pcall(RemoteMessenger.SendServer, "bandage", tool)
+                                            pcall(RemoteMessenger.SendServer, "heal", tool)
+                                        end)
+                                        break
+                                    end
+                                elseif not boostActive and nowH >= localCdEnd then
+                                    antiDebuff._lastDrinkAttempt = nowH
+                                    local cdSec = (tonumber(tool:GetAttribute("cooldown")) or 20) + (tonumber(tool:GetAttribute("duration")) or 5)
+                                    antiDebuff._healCdMap[nm] = nowH + (tool:GetAttribute("INFINITE") and cdSec or 2.0)
+                                    task.spawn(function()
+                                        if tool.Parent == bp then hum:EquipTool(tool) task.wait(0.05) end
+                                        pcall(RemoteMessenger.SendServer, "drink", tool)
+                                        pcall(RemoteMessenger.SendServer, "useVitamin", tool)
+                                    end)
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Auto Shop Calculator refresh + Auto-Buy trigger (independent of Auto-Farm)
+        if antiDebuff.updateShopCalc and (os.clock() - (antiDebuff._lastShopCalcTick or 0)) >= 1.5 then
+            antiDebuff._lastShopCalcTick = os.clock()
+            local list, total, pts = antiDebuff.updateShopCalc()
+            if cfg.AutoBuyTrigger and #list > 0 and total > 0 and pts >= total and antiDebuff.runShopPurchaseNow then
+                task.spawn(antiDebuff.runShopPurchaseNow, false)
             end
         end
 
@@ -7651,10 +8396,13 @@ task.spawn(function()
                         if bb then bb:Destroy() end
                     end
                 else
-                    table.insert(cachedScraps, item)
+                    local bonus = tonumber(item:GetAttribute("bonus")) or 0
+                    local minVal = tonumber(cfg.ValuableScrapMinPoints) or 4000
+                    local passValuable = (not cfg.ValuableScrapESPOnly) or (bonus >= minVal)
                     local hl = item:FindFirstChild("C4_ScrapESP")
                     local bb = item:FindFirstChild("C4_ScrapTag")
-                    if cfg.ScrapESP then
+                    if cfg.ScrapESP and passValuable then
+                        table.insert(cachedScraps, item)
                         local col = antiDebuff.ensureScrapBillboard(item, sCol)
                         if not hl then
                             hl = Instance.new("Highlight")
@@ -7760,7 +8508,7 @@ do
                 local m, root, hum = isValidOnMap(e)
                 if m then
                     local ln = string.lower(m.Name)
-                    local score = (ln:find("wraith") or ln:find("entity") or ln:find("despair")) and 2 or 1
+                    local score = (ln:find("wraith") or ln:find("entity") or ln:find("despair") or ln:find("hades") or ln:find("tartarus") or ln:find("undead")) and 2 or 1
                     if score > bestScore then
                         bestScore = score
                         bestInfo = { Model = m, Part = root, Hum = hum }
